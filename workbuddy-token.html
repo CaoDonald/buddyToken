@@ -579,6 +579,11 @@ table.cal td.cal-cell.has:hover{
   .chart-box{height:220px}
   @page{margin:12mm}
 }
+.desktop-preview #btnSyncTokens,
+.desktop-preview #btnScan,.desktop-preview #btnAppend,.desktop-preview #btnSnap,
+.desktop-preview #btnHist,.desktop-preview #btnReset,.desktop-preview #uploader,
+.desktop-preview #saveDot,.desktop-preview .acct-ops,.desktop-preview .login-badges,
+.desktop-preview .gh-link{display:none!important}
 </style>
 </head>
 <body>
@@ -626,6 +631,7 @@ table.cal td.cal-cell.has:hover{
 
   <!-- 恢复 / 合并提示条 -->
   <div class="banner" id="banner" hidden></div>
+  <div class="banner" id="desktopNotice" role="status" hidden></div>
   <div class="merge-info" id="mergeInfo"></div>
 
   <!-- ============ 看板 ============ -->
@@ -881,6 +887,8 @@ table.cal td.cal-cell.has:hover{
  *  0. 基础工具
  * =======================================================*/
 const $ = id => document.getElementById(id);
+const desktopPreview = typeof window.__TAURI__?.core?.invoke === 'function';
+if(desktopPreview) document.body.classList.add('desktop-preview');
 const esc = s => String(s ?? '').replace(/[&<>"']/g,
   c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt2 = n => (Math.round(n*100)/100).toLocaleString('zh-CN',
@@ -4175,6 +4183,12 @@ const TokenData = (() => {
     _data = null;
     window.__TOKEN_DATA__ = null;
 
+    if(desktopPreview){
+      const json = await window.__TAURI__.core.invoke('load_history');
+      if(json !== null) _data = JSON.parse(json);
+      return !!_data;
+    }
+
     // 先带时间戳绕缓存；万一环境不支持 query，再退化为裸路径重试
     if(!await inject('token-usage-data.js?v=' + Date.now()))
       await inject('token-usage-data.js');
@@ -4188,7 +4202,8 @@ const TokenData = (() => {
   // 大小写 / 首尾空白归一化后查表（脚本生成时键也是小写，双保险）
   function lookup(id){
     if(!_data || !id) return null;
-    return _data.t[String(id).trim().toLowerCase()] || null;
+    const key = String(id).trim().toLowerCase();
+    return _data.t && Object.hasOwn(_data.t, key) ? _data.t[key] : null;
   }
 
   return {
@@ -4197,19 +4212,32 @@ const TokenData = (() => {
     merge(turns, extra){
       if(!_data) _data = { v:1, gen:Date.now(),
         meta:{ turns:0, reqs:0, from:0, to:0, sources:[], light:false }, ti:{}, t:{} };
-      if(!_data.ti) _data.ti = {};    // 旧版数据文件没有标题表，补一个空表
+      _data.t ||= Object.create(null);
+      _data.ti ||= Object.create(null);
+      _data.meta ||= {};
       let added = 0, updated = 0;
       for(const [k, v] of Object.entries(turns)){
-        const old = _data.t[k];
+        const old = Object.hasOwn(_data.t, k) ? _data.t[k] : null;
+        let next = v;
+        if(old && desktopPreview){
+          // 本机扫描可能只有部分会话。保留覆盖范围、累计量或步骤更完整的历史回合。
+          if(['n','in','out','cr','cc','tot'].some(f => (v[f] || 0) < (old[f] || 0)) ||
+             (old.t0 && (!v.t0 || v.t0 > old.t0)) || (v.t1 || 0) < (old.t1 || 0) ||
+             (old.d?.length || 0) > (v.d?.length || 0)) continue;
+          next = {...old, ...v};
+          if(Object.keys(next).length === Object.keys(old).length && Object.keys(next).every(f =>
+            f === 'd' ? JSON.stringify(next.d) === JSON.stringify(old.d) : next[f] === old[f])) continue;
+        }
         if(old) updated++; else added++;
-        // 机器归属是云同步的产物，浏览器直读本地目录拿不到——同键覆盖时把旧值上的
-        // mch 留下来，否则点一次「📁 连接本地会话」就把机器标注全抹掉了
-        if(old && old.mch && !v.mch) v.mch = old.mch;
-        _data.t[k] = v;
+        // 浏览器扫描拿不到云同步的机器标识，覆盖时带回旧值。
+        if(old?.mch && !next.mch) next.mch = old.mch;
+        Object.defineProperty(_data.t, k, {value:next, writable:true, enumerable:true, configurable:true});
       }
-      // 会话标题（会话级，与回合不是一一对应）：已有键不覆盖
+      // 会话标题（会话级，与回合不是一一对应）：已有键不覆盖。
       if(extra && extra.titles){
-        for(const [k, v] of extra.titles){ if(!_data.ti[k]) _data.ti[k] = v; }
+        for(const [k, v] of extra.titles){
+          if(!Object.hasOwn(_data.ti, k)) Object.defineProperty(_data.ti, k, {value:v, writable:true, enumerable:true, configurable:true});
+        }
       }
       const m = _data.meta;
       const vals = Object.values(_data.t);
@@ -4413,6 +4441,7 @@ const ServerSync = (() => {
    * 探测成功时顺手把 /api/status 的结果存下来，省掉一次往返。
    */
   async function base(){
+    if(desktopPreview) return null;
     if(_base !== undefined) return _base;
 
     if(location.protocol === 'http:' || location.protocol === 'https:'){
@@ -5641,6 +5670,7 @@ function showMergeInfo(info, fileName){
 
 let _pfTimer = null;
 function persistFilters(){
+  if(desktopPreview) return;
   clearTimeout(_pfTimer);
   _pfTimer = setTimeout(() => {
     Persist.saveMeta({
@@ -5754,7 +5784,7 @@ async function tryRestore(){
 async function mergeOfficialBill(){
   const off = OfficialBill.rows();
 
-  const res = mergeByRequestId(state.all, off);
+  const res = mergeByRequestId(desktopPreview ? [] : state.all, off);
   // 无官方账单的本地回合也成行：custom-local 等直达模型不经官方计费，账单里
   // 永远没有，只靠这里的回合表数据呈现（token 维度，积分记 0）。id 用
   // conversationRequestId，与账单 RequestID 同源；已存在于数据集里的跳过，
@@ -5790,7 +5820,9 @@ async function mergeOfficialBill(){
     }
   }
 
-  applyDataset(res.rows, state.sheetName, state.fileName || '官方账单（自动同步）');
+  if(desktopPreview && res.rows.length === 0) return false;
+  applyDataset(res.rows, state.sheetName, state.fileName || (desktopPreview ? '本地历史' : '官方账单（自动同步）'));
+  if(desktopPreview) return true;
 
   const m = OfficialBill.meta();
   if(m){
@@ -5909,6 +5941,7 @@ async function openHistory(){
  * 不可撤销，所以两道确认：先 confirm 列清楚范围，再要求手动输入「清空」。
  * =======================================================*/
 async function resetAllData(){
+  if(desktopPreview) return;
   const hasServer = await ServerSync.available();
 
   const scope = hasServer
@@ -5961,7 +5994,7 @@ async function resetAllData(){
  * 14. 文件导入（合并）
  * =======================================================*/
 async function loadFile(file){
-  if(!file) return;
+  if(desktopPreview || !file) return;
   setSaveState('saving', '正在合并…');
 
   try{
@@ -6257,11 +6290,63 @@ async function loadFile(file){
   })();
 
   /* ⚡ 一键同步 = 积分 + Token 串行跑一遍（离线时退化为只重扫 Token） */
-  $('btnSyncAll').addEventListener('click', () => runServerSyncAll($('btnSyncAll')));
+  if(desktopPreview){
+    $('btnSyncAll').textContent = '🔎 扫描本地 Token';
+    $('btnSyncAll').title = '只读扫描本机 WorkBuddy / CodeBuddyCLI 会话，与历史回合合并到本次预览。不会写入文件或调用官方接口。';
+    $('btnSyncAll').addEventListener('click', async () => {
+      const btn = $('btnSyncAll');
+      const label = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = '⏳ 扫描中…';
+      try{
+        const r = await window.__TAURI__.core.invoke('scan_local_tokens');
+        const merged = TokenData.merge(r.t, { sources: r.sources, titles: Object.entries(r.ti || {}) });
+        state.tokenLoaded = true;
+        const hasRows = await mergeOfficialBill();
+        const notice = $('desktopNotice');
+        notice.hidden = false;
+        notice.textContent = `本地扫描完成：读取 ${r.files} 个会话文件、${r.reqs} 次请求；` +
+          `新增 ${merged.added} 个回合、${merged.updated} 个同名回合更新。` +
+          (r.skipped ? `跳过 ${r.skipped} 个无法读取的文件。` : '') +
+          (hasRows ? '' : ' 当前没有可展示的账单行。');
+      }catch(e){
+        console.error('[TokenScan] 扫描失败', e);
+        toast('本地扫描失败：' + (e && e.message || e));
+      }finally{
+        btn.disabled = false;
+        btn.textContent = label;
+      }
+    });
+  }else{
+    $('btnSyncAll').addEventListener('click', () => runServerSyncAll($('btnSyncAll')));
+  }
 
   /* 「💰 同步积分」= 只拉官方账单与账号余额，必须走本地服务
      「🔄 同步 Token」= 只扫本地会话；没有服务时退回重扫/重载 */
   $('btnSyncCredits').addEventListener('click', async () => {
+    if(desktopPreview){
+      const btn = $('btnSyncCredits');
+      const label = btn.textContent;
+      btn.disabled = true; btn.textContent = '⏳ 同步中…';
+      try{
+        const r = await window.__TAURI__.core.invoke('sync_billing', {});
+        if(!r || !r.ok) throw new Error((r && r.meta && r.meta.errors && r.meta.errors[0] && r.meta.errors[0].error) || '同步失败');
+        // 官方字段已写回数据文件，重载一次让所有卡片用新数据
+        await TokenData.load();
+        await mergeOfficialBill();
+        const notice = $('desktopNotice');
+        notice.hidden = false;
+        notice.textContent = `官方账单已同步：本次新增 ${r.meta.addedRows || 0} 条，历史保留 ${r.meta.keptRows || 0} 条，累计 ${r.meta.billRows} 条 · ${r.meta.accountCount} 个账号。` +
+          (r.meta.errors && r.meta.errors.length ? ` ${r.meta.errors.length} 个账号拉取失败。` : '');
+        toast(`同步完成：账单累计 ${r.meta.billRows} 条`);
+      }catch(e){
+        console.error('[OfficialSync]', e);
+        toast('同步失败：' + (e && e.message || e));
+      }finally{
+        btn.disabled = false; btn.textContent = label;
+      }
+      return;
+    }
     if(!await ServerSync.available()){
       toast('积分同步需要本地服务：请用「打开看板.bat」打开看板（浏览器直接开 HTML 时无法拉账单）');
       return;
@@ -6306,6 +6391,7 @@ async function loadFile(file){
 
   /* 服务模式下把「连接本地会话」改成路径提示，让用户知道数据从哪来 */
   (async () => {
+    if(desktopPreview) return;
     const dirs = await ServerSync.scanDirs();
     if(!dirs.length) return;
     const btn = $('btnScan');
@@ -6374,7 +6460,31 @@ async function loadFile(file){
 
   // 先静默加载 token 数据（失败不能阻塞快照恢复），再恢复历史数据集
   (async () => {
-    state.tokenLoaded = await TokenData.load();
+    try{
+      state.tokenLoaded = await TokenData.load();
+    }catch(e){
+      console.error('[TokenData] 加载失败', e);
+      state.tokenLoaded = false;
+    }
+    if(desktopPreview){
+      const hasRows = state.tokenLoaded && await mergeOfficialBill();
+      const notice = $('desktopNotice');
+      notice.hidden = false;
+      notice.textContent = hasRows
+        ? '桌面预览：展示本地历史，可点上方「💰 同步积分」拉官方账单、或「🔎 扫描本地 Token」重扫会话。账号切换/签到暂在旧版操作。'
+        : state.tokenLoaded
+          ? '历史文件中没有可展示的账单或 Token 回合。'
+          : '无法加载 Token 历史。请先在旧版运行「同步Token.bat」，并从项目目录启动预览。';
+      // 限流状态（只读）：从本机日志还原 429 台账
+      try{
+        const lim = await window.__TAURI__.core.invoke('get_limits');
+        const byUid = {};
+        for(const acc of (lim.accounts || [])) byUid[acc.uid] = acc.limits || [];
+        state.limits = { scannedAt: lim.scannedAt, byUid };
+        renderAccounts();
+      }catch(e){ console.warn('[Limits]', e); }
+      return;
+    }
     // 恢复上次授权的目录句柄（权限需要用户点一下才生效）
     const n = await LocalScan.loadHandles();
     if(n) $('btnScan').textContent = `📁 本地会话 (${n})`;
