@@ -511,6 +511,26 @@ table.cal td.cal-cell{
   width:15px;height:15px;min-width:15px;border-radius:3.5px;
   background:#f0f3fa;transition:transform .12s, box-shadow .12s;cursor:default;
 }
+/* 热力图颜色档位用 class 而非内联 style：Tauri WebView 的 CSP 会拦运行时生成的
+   style="background:..."，导致格子全回退到上面的默认灰。CSS class 不受此影响。 */
+table.cal td.cal-cell.l0{background:#f0f3fa}
+table.cal td.cal-cell.l1.blue{background:rgba(79,110,247,.20)}
+table.cal td.cal-cell.l2.blue{background:rgba(79,110,247,.40)}
+table.cal td.cal-cell.l3.blue{background:rgba(79,110,247,.65)}
+table.cal td.cal-cell.l4.blue{background:rgba(79,110,247,.92)}
+table.cal td.cal-cell.l1.green{background:rgba(18,184,134,.20)}
+table.cal td.cal-cell.l2.green{background:rgba(18,184,134,.40)}
+table.cal td.cal-cell.l3.green{background:rgba(18,184,134,.65)}
+table.cal td.cal-cell.l4.green{background:rgba(18,184,134,.92)}
+.cal-legend .scale i.b0{background:#f0f3fa}
+.cal-legend .scale i.b1.blue{background:rgba(79,110,247,.20)}
+.cal-legend .scale i.b2.blue{background:rgba(79,110,247,.40)}
+.cal-legend .scale i.b3.blue{background:rgba(79,110,247,.65)}
+.cal-legend .scale i.b4.blue{background:rgba(79,110,247,.92)}
+.cal-legend .scale i.b1.green{background:rgba(18,184,134,.20)}
+.cal-legend .scale i.b2.green{background:rgba(18,184,134,.40)}
+.cal-legend .scale i.b3.green{background:rgba(18,184,134,.65)}
+.cal-legend .scale i.b4.green{background:rgba(18,184,134,.92)}
 table.cal td.cal-cell.out{background:transparent;pointer-events:none}
 table.cal td.cal-cell.has:hover{
   transform:scale(1.28);box-shadow:0 2px 8px rgba(24,33,53,.22);z-index:5;position:relative;
@@ -520,6 +540,10 @@ table.cal td.cal-cell.has:hover{
   font-size:11px;color:var(--muted);flex-wrap:wrap;
 }
 .cal-legend .scale{display:flex;gap:3px;align-items:center}
+.cal-legend .scale i{display:inline-block;width:11px;height:11px;border-radius:2px}
+.cal-unit-title .swatch{display:inline-block;width:9px;height:9px;border-radius:2px}
+.cal-unit-title .swatch.blue{background:#4f6ef7}
+.cal-unit-title .swatch.green{background:#12b886}
 .cal-legend .scale i{width:15px;height:15px;border-radius:3.5px;display:block}
 
 /* ---------- 报告 ---------- */
@@ -2772,9 +2796,8 @@ function buildCalendar(d){
   return { weeks, months, from: keys[0], to: keys[keys.length-1], days: keys.length };
 }
 
-function renderCalendarUnit(cal, mode, color, title, unitLabel){
-  const [r,g,b] = color;
-
+function renderCalendarUnit(cal, mode, colorName, title, unitLabel){
+  // colorName: 'blue' | 'green' —— 用 CSS class 出颜色，避开 Tauri WebView CSP 对内联 style 的拦截
   let max = 0, total = 0;
   for(const w of cal.weeks) for(const c of w){
     if(!c.inRange) continue;
@@ -2784,12 +2807,11 @@ function renderCalendarUnit(cal, mode, color, title, unitLabel){
   }
   if(max === 0) max = 1;
 
-  const emptyCol = `rgba(${r},${g},${b},0.06)`;
-  const colorOf = v => {
-    if(v <= 0) return emptyCol;
-    const t = Math.pow(v / max, 0.6);
-    const a = 0.16 + 0.84 * t;
-    return `rgba(${r},${g},${b},${a.toFixed(3)})`;
+  // 5 档：0 空、1~4 由浅到深
+  const levelOf = v => {
+    if(v <= 0) return 0;
+    const t = Math.pow(v / max, 0.6);   // 0..1
+    return Math.min(4, Math.max(1, Math.ceil(t * 4)));
   };
 
   const weekdays = ['一','二','三','四','五','六','日'];
@@ -2815,8 +2837,7 @@ function renderCalendarUnit(cal, mode, color, title, unitLabel){
       }
       const v = cell[mode];
       const tip = `${cell.date}\n积分：${fmt2(cell.points)}\n请求：${cell.count} 次`;
-      html += `<td class="cal-cell has"
-        style="background:${colorOf(v)}"
+      html += `<td class="cal-cell has l${levelOf(v)} ${colorName}"
         title="${tip}"></td>`;
     }
     html += '</tr>';
@@ -2827,13 +2848,11 @@ function renderCalendarUnit(cal, mode, color, title, unitLabel){
   const avg = total / (cal.days || 1);
   const avgText = mode === 'points' ? fmt2(avg) + ' 积分' : (Math.round(avg * 10) / 10) + ' 次';
 
-  const steps = [0, 0.25, 0.5, 0.75, 1];
+  const steps = [0, 1, 2, 3, 4];
   html += `<div class="cal-legend">
     <span>少</span>
     <span class="scale">${
-      steps.map(t => `<i style="background:${
-        t === 0 ? emptyCol : `rgba(${r},${g},${b},${(0.16 + 0.84*Math.pow(t,0.6)).toFixed(3)})`
-      }"></i>`).join('')
+      steps.map(l => `<i class="b${l} ${colorName}"></i>`).join('')
     }</span>
     <span>多</span>
     <span style="margin-left:10px">峰值 <b style="color:#182135">${
@@ -2845,7 +2864,7 @@ function renderCalendarUnit(cal, mode, color, title, unitLabel){
   return `
     <div class="cal-unit">
       <div class="cal-unit-title">
-        <span class="swatch" style="background:rgba(${r},${g},${b},0.85)"></span>
+        <span class="swatch ${colorName}"></span>
         ${title}
         <span class="total">${unitLabel}</span>
       </div>
@@ -2862,12 +2881,12 @@ function renderDateHeatmap(d){
   const s = computeStats(d);
 
   const unitP = renderCalendarUnit(
-    cal, 'points', [79,110,247],
+    cal, 'points', 'blue',
     `每日积分消耗 <span style="font-weight:500;color:#93a0b8">${cal.from} ~ ${cal.to}</span>`,
     `共 ${fmt2(s.total)} 积分`
   );
   const unitC = renderCalendarUnit(
-    cal, 'count', [18,184,134],
+    cal, 'count', 'green',
     `每日请求次数 <span style="font-weight:500;color:#93a0b8">${cal.from} ~ ${cal.to}</span>`,
     `共 ${s.count} 次`
   );
