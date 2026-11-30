@@ -6483,13 +6483,13 @@ async function loadFile(file){
     }
     if(desktopPreview){
       const hasRows = state.tokenLoaded && await mergeOfficialBill();
-      const notice = $('desktopNotice');
-      notice.hidden = false;
-      notice.textContent = hasRows
-        ? '桌面预览：点顶部「⚡ 一键同步」先拉官方账单/积分、再重扫本机会话；也可只点「💰 同步积分」。账号切换/签到暂在旧版操作。'
-        : state.tokenLoaded
+      if(!hasRows){
+        const notice = $('desktopNotice');
+        notice.hidden = false;
+        notice.textContent = state.tokenLoaded
           ? '历史文件中没有可展示的账单或 Token 回合。'
           : '无法加载 Token 历史。请先在旧版运行「同步Token.bat」，并从项目目录启动预览。';
+      }
       // 限流状态（只读）：从本机日志还原 429 台账
       try{
         const lim = await window.__TAURI__.core.invoke('get_limits');
