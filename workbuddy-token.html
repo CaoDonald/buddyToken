@@ -1950,14 +1950,8 @@ function renderAccounts(){
   host.hidden = false;
 
   const now = Date.now();
-  // 紧迫的排前面，让「该先用哪个」一眼可见；已过期或没有到期信息的垫底
-  const ordered = [...list].sort((x, y) => {
-    const kx = urgencyKey(x, now), ky = urgencyKey(y, now);
-    return kx === ky ? 0 : kx - ky;
-  });
-
-  // 建议优先的账号 = 到期紧迫度排序（已过期垫底）后的第一个仍有余额的账号。
-  // 不限「7 天内到期」——那太苛刻，平时没有任何账号会命中，星标就永远不出现
+  // 卡片顺序固定为数据文件里的账号顺序，直接按 list 原样渲染，不再按紧迫度动态排序
+  const ordered = list;
   const priorityUid = (ordered.find(a => (a.remaining > 0) || soonExpireAt(a, now) !== null) || {}).uid || null;
 
   // 卡片列宽随数量走：3 个一行三张（c4）；4 个拆成两排、每排两张（c6）；
