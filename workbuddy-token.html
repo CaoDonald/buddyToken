@@ -6289,33 +6289,48 @@ async function loadFile(file){
     document.addEventListener('keydown', e => { if(e.key === 'Escape') menu.hidden = true; });
   })();
 
-  /* ⚡ 一键同步 = 积分 + Token 串行跑一遍（离线时退化为只重扫 Token） */
+  /* ⚡ 一键同步 = 官方账单/积分 + Token 串行跑一遍
+     桌面模式：先 sync_billing（拉账单+积分并写回），再 scan_local_tokens（重扫会话），最后重载看板。
+     任一步失败不影响另一步：账单挂了仍重扫 Token（与旧版离线退化一致）。 */
   if(desktopPreview){
-    $('btnSyncAll').textContent = '🔎 扫描本地 Token';
-    $('btnSyncAll').title = '只读扫描本机 WorkBuddy / CodeBuddyCLI 会话，与历史回合合并到本次预览。不会写入文件或调用官方接口。';
+    $('btnSyncAll').title = '依次同步官方账单与各账号积分余额，再重扫本机会话记录（~/.workbuddy、~/.codebuddy）。完成后自动重载看板。';
     $('btnSyncAll').addEventListener('click', async () => {
       const btn = $('btnSyncAll');
       const label = btn.textContent;
       btn.disabled = true;
-      btn.textContent = '⏳ 扫描中…';
+      const notice = $('desktopNotice');
+      let billMsg = '', scanMsg = '';
+      // 1) 官方账单 + 积分
       try{
+        btn.textContent = '⏳ 同步积分…';
+        const r = await window.__TAURI__.core.invoke('sync_billing', {});
+        billMsg = (r && r.ok)
+          ? `官方账单：新增 ${r.meta.addedRows || 0} / 累计 ${r.meta.billRows} 条 · ${r.meta.accountCount} 个账号。`
+          : `官方账单同步失败${r && r.meta && r.meta.errors && r.meta.errors.length ? '（' + r.meta.errors.length + ' 个账号）' : ''}。`;
+      }catch(e){
+        console.error('[OfficialSync]', e);
+        billMsg = '官方账单同步失败：' + (e && e.message || e);
+      }
+      // 2) 本地 Token 扫描
+      try{
+        btn.textContent = '⏳ 扫描 Token…';
         const r = await window.__TAURI__.core.invoke('scan_local_tokens');
         const merged = TokenData.merge(r.t, { sources: r.sources, titles: Object.entries(r.ti || {}) });
         state.tokenLoaded = true;
-        const hasRows = await mergeOfficialBill();
-        const notice = $('desktopNotice');
-        notice.hidden = false;
-        notice.textContent = `本地扫描完成：读取 ${r.files} 个会话文件、${r.reqs} 次请求；` +
-          `新增 ${merged.added} 个回合、${merged.updated} 个同名回合更新。` +
-          (r.skipped ? `跳过 ${r.skipped} 个无法读取的文件。` : '') +
-          (hasRows ? '' : ' 当前没有可展示的账单行。');
+        scanMsg = `本地会话：读取 ${r.files} 个文件、${r.reqs} 次请求，新增 ${merged.added} 个回合` +
+          (r.skipped ? `，跳过 ${r.skipped} 个文件` : '') + '。';
       }catch(e){
-        console.error('[TokenScan] 扫描失败', e);
-        toast('本地扫描失败：' + (e && e.message || e));
-      }finally{
-        btn.disabled = false;
-        btn.textContent = label;
+        console.error('[TokenScan]', e);
+        scanMsg = '本地扫描失败：' + (e && e.message || e);
       }
+      // 3) 重载看板（官方字段已写回数据文件）
+      await TokenData.load();
+      await mergeOfficialBill();
+      notice.hidden = false;
+      notice.textContent = '一键同步完成 · ' + billMsg + ' ' + scanMsg;
+      toast('一键同步完成');
+      btn.disabled = false;
+      btn.textContent = label;
     });
   }else{
     $('btnSyncAll').addEventListener('click', () => runServerSyncAll($('btnSyncAll')));
@@ -6471,7 +6486,7 @@ async function loadFile(file){
       const notice = $('desktopNotice');
       notice.hidden = false;
       notice.textContent = hasRows
-        ? '桌面预览：展示本地历史，可点上方「💰 同步积分」拉官方账单、或「🔎 扫描本地 Token」重扫会话。账号切换/签到暂在旧版操作。'
+        ? '桌面预览：点顶部「⚡ 一键同步」先拉官方账单/积分、再重扫本机会话；也可只点「💰 同步积分」。账号切换/签到暂在旧版操作。'
         : state.tokenLoaded
           ? '历史文件中没有可展示的账单或 Token 回合。'
           : '无法加载 Token 历史。请先在旧版运行「同步Token.bat」，并从项目目录启动预览。';
