@@ -333,6 +333,23 @@ input[type=date]:focus{outline:none;border-color:var(--accent)}
   padding:16px 18px 14px;box-shadow:var(--shadow);min-width:0;
 }
 .card h3{margin:0 0 12px;font-size:14px;font-weight:700;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+/* ---------- 卡片拖拽自定义布局：标题栏即拖拽手柄 ---------- */
+#cardsGrid > .card{position:relative}
+#cardsGrid > .card > h3{cursor:grab;user-select:none}
+#cardsGrid > .card > h3:active{cursor:grabbing}
+#cardsGrid > .card > h3 > .card-grip{
+  color:var(--muted);font-size:13px;line-height:1;opacity:.5;
+  cursor:grab;flex:none;
+}
+#cardsGrid > .card > h3 > .card-grip:hover{opacity:1}
+#cardsGrid > .card.dragging{opacity:.4;outline:2px dashed var(--accent);outline-offset:-3px}
+#cardsGrid > .card.drop-before::before,
+#cardsGrid > .card.drop-after::after{
+  content:"";position:absolute;left:0;right:0;height:3px;border-radius:3px;
+  background:var(--accent);pointer-events:none;
+}
+#cardsGrid > .card.drop-before::before{top:-9px}
+#cardsGrid > .card.drop-after::after{bottom:-9px}
 .card h3 .dot{width:7px;height:7px;border-radius:50%;background:var(--accent)}
 .card h3 .acct-name{cursor:help;border-bottom:1px dotted transparent}
 .card h3 .acct-name:hover{border-bottom-color:var(--muted)}
@@ -601,6 +618,7 @@ table.cal td.cal-cell.has:hover{
         <button class="menu-item" id="btnPrint" hidden title="打印当前看板，或另存为 PDF（浏览器打印时会自动隐藏按钮和输入框）">🖨 打印 / PDF</button>
         <button class="menu-item" id="btnMd" hidden title="导出分析报告为 Markdown 文件，可直接贴到文档或提交到仓库">⬇ Markdown</button>
         <button class="menu-item" id="btnCsv" hidden title="导出聚合维度的汇总表：模型 / 客户端 / 日期 / 时段 / 工具。要逐条明细请用「完整明细」卡片里的导出">⬇ CSV</button>
+        <button class="menu-item" id="btnResetLayout" title="清除拖拽保存的自定义布局，卡片恢复初始排列（不影响数据）">↺ 恢复默认布局</button>
         <div class="menu-sep"></div>
         <button class="menu-item danger" id="btnReset" title="清空全部数据：项目目录里的数据文件（Token 数据、账单明细、报告、余额与签到历史）以及浏览器里的本地快照与目录授权。清空后重新同步即可再生成。不可撤销，会连续确认两次">🗑 一键清空数据</button>
       </div>
@@ -731,7 +749,7 @@ table.cal td.cal-cell.has:hover{
 
     <section class="kpis" id="kpis"></section>
 
-    <section class="grid">
+    <section class="grid" id="cardsGrid">
       <div class="card c4" id="modelPieCard">
         <h3><span class="dot"></span>模型消耗占比</h3>
         <div class="chart-box"><canvas id="cModel"></canvas></div>
@@ -3294,7 +3312,7 @@ const RANK_COLS = [
  * =======================================================*/
 /**
  * 各家官方开放平台的按量单价：元 / 百万 token，格式 [未命中输入, 缓存命中, 输出]。
- * 全部取自厂商官方定价页（2026-11-26 核对），不用第三方汇总：
+ * 全部取自厂商官方定价页（2026-11-26 核对，OpenAI 2026-11-30 补），不用第三方汇总：
  *   DeepSeek  api-docs.deepseek.com/zh-cn/quick_start/pricing（官方中文页直接给人民币标价，峰时价、谷时半价）
  *   腾讯混元  hunyuan.tencent.com/research/hy4-flash、cloud.tencent.com 混元词条
  *   智谱 GLM   bigmodel.cn/pricing
@@ -3302,6 +3320,8 @@ const RANK_COLS = [
  *   MiniMax    platform.minimax.cn/docs/guides/pricing-paygo
  *   阶跃星辰   platform.stepfun.com/docs/zh/guides/pricing/details
  *   Xiaomi MiMo platform.xiaomimimo.com/docs/zh-CN/price/pay-as-you-go
+ *   OpenAI     openai.com/api/pricing（仅美元标价，按 2026-11-30 汇率 1 USD = 6.6639 CNY 折算；
+ *              GPT-6.1 Sol 已从官方定价表移出、无可查官方价，故不收录）
  * 别名：space-bunny = MiniMax M3.1 Flash 早期版本（MiniMax 官方确认）；
  *       kimi-k3-1 按 k3.1-pro、kimi-k2.8-preview 按 k2.7-code 官方价近似；
  *       glm-5v-turbo 官方未单列缓存命中价，缓存读按输入价保守计。
@@ -3343,6 +3363,10 @@ const COST_RULES = {
   // 阶跃星辰 / 小米官方
   'step-5-preview': { p:[7,0.7,20] },
   'mimo-v2.6-pro':  { p:[3,0.025,6] },
+  // OpenAI 官方（美元价 × 2026-11-30 汇率 6.6639，保留两位小数）
+  // gpt-6-luna  $0.10/0.01/0.50 → 0.67/0.07/3.33；gpt-6.2-sol $2/0.10/10 → 13.33/0.67/66.64
+  'gpt-6-luna':  { p:[0.67,0.07,3.33] },
+  'gpt-6.2-sol': { p:[13.33,0.67,66.64] },
 };
 const COST_COLS = [
   { k:'model',  t:'模型' },
@@ -3493,10 +3517,11 @@ function renderCost(d){
       有峰谷的模型单价格显示「峰价/谷价」，<b>排序按峰价</b>，各模型的峰 / 谷行数见模型名悬浮提示。
       <b>单价全部取自各家官方开放平台定价页</b>：DeepSeek API 文档中文页（官方人民币标价）、
       腾讯云混元 / TokenHub、智谱 BigModel、Kimi 开放平台、MiniMax 开放平台、阶跃星辰开放平台、
-      Xiaomi MiMo 开放平台；按<b>刊例价</b>折算，不叠加限时折扣（如混元 TokenHub 5 折、GLM Flash 限时五折）。
+      Xiaomi MiMo 开放平台、OpenAI 官方定价页（仅美元标价，按 1 USD = 6.6639 CNY 折算）；
+      按<b>刊例价</b>折算，不叠加限时折扣（如混元 TokenHub 5 折、GLM Flash 限时五折）。
       <b>这是按官方 API 单价折算的参考值，不是你实际支付的钱</b>——Buddy 系列按积分计费，
-      官方未公示积分与 token 的换算率。视频 / 图像生成按次计费而非 token，以及已下线、官方未开放 API 的型号
-      （如 glm-5.4、minimax-m2.7），标注「无公开单价」，不计入合计。
+      官方未公示积分与 token 的换算率。视频 / 图像生成按次计费而非 token，以及已下线、官方未开放 API 或从定价表移出的型号
+      （如 glm-5.4、minimax-m2.7、gpt-6.1-sol），标注「无公开单价」，不计入合计。
       本地会话的 thinking token 未单独采集，输出量可能偏小，输出费用相应偏低。
       覆盖 ${fmt0(matched)} 行有关联 token 的账单，其余 ${fmt0(unmatched)} 行无法折算。
     </p>`;
@@ -6414,60 +6439,181 @@ async function loadFile(file){
 })();
 
 /* =========================================================
+ * 15.5 卡片拖拽自定义布局
+ *  标题栏即拖拽手柄；顺序存 localStorage 独立 key（不受「一键清空数据」影响）。
+ *  必须在导航模块之前执行，让导航初次构建就读到用户布局。
+ * =======================================================*/
+const CardLayout = (() => {
+  const KEY='bt_card_layout_v1';
+  const grid=document.getElementById('cardsGrid');
+  if(!grid) return { init(){} };
+  const idsOf=()=>[...grid.children]
+    .filter(el=>el.classList.contains('card') && el.id)
+    .map(el=>el.id);
+  const defaultIds=idsOf();          // 此时 DOM 还是初始顺序
+
+  function loadOrder(){
+    let raw=null;
+    try{ raw=JSON.parse(localStorage.getItem(KEY)||'null'); }catch(e){ return null; }
+    if(!Array.isArray(raw)) return null;
+    const seen=new Set(), out=[];
+    for(const id of raw){
+      if(defaultIds.includes(id) && !seen.has(id)){ out.push(id); seen.add(id); }
+    }
+    for(const id of defaultIds) if(!seen.has(id)) out.push(id);   // 新增卡片补到末尾
+    return out;
+  }
+
+  function apply(){
+    const order=loadOrder();
+    if(!order) return;
+    order.forEach(id=>{
+      const el=document.getElementById(id);
+      if(el && el.parentElement===grid) grid.appendChild(el);
+    });
+  }
+
+  const changed=()=>{
+    try{ localStorage.setItem(KEY,JSON.stringify(idsOf())); }catch(e){}
+    document.dispatchEvent(new CustomEvent('bt:layoutchange'));
+  };
+
+  let dragged=null;
+  const clearMarks=()=>grid.querySelectorAll('.drop-before,.drop-after')
+    .forEach(c=>c.classList.remove('drop-before','drop-after'));
+
+  function init(){
+    // HTML5 拖拽必须显式声明 draggable；标题栏即手柄
+    [...grid.children].filter(el=>el.classList.contains('card')).forEach(card=>{
+      const h=card.querySelector(':scope > h3');
+      if(!h) return;
+      h.draggable=true;
+      const grip=document.createElement('span');
+      grip.className='card-grip';
+      grip.textContent='⠿';
+      grip.title='按住标题栏拖动可调整卡片顺序';
+      h.insertBefore(grip,h.firstChild);
+    });
+    apply();
+
+    grid.addEventListener('dragstart',e=>{
+      const handle=e.target.closest('.card > h3');
+      if(!handle){ e.preventDefault(); return; }
+      const card=handle.parentElement;
+      if(!card.classList.contains('card') || card.parentElement!==grid){ e.preventDefault(); return; }
+      dragged=card;
+      e.dataTransfer.effectAllowed='move';
+      e.dataTransfer.setData('text/plain',card.id);
+      requestAnimationFrame(()=>card.classList.add('dragging'));
+    });
+
+    grid.addEventListener('dragover',e=>{
+      if(!dragged) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect='move';
+      const target=e.target.closest('.card');
+      clearMarks();
+      if(!target || target===dragged || target.parentElement!==grid) return;
+      const r=target.getBoundingClientRect();
+      target.classList.add(e.clientY<r.top+r.height/2 ? 'drop-before' : 'drop-after');
+    });
+
+    grid.addEventListener('drop',e=>{
+      if(!dragged) return;
+      e.preventDefault();
+      e.stopPropagation();          // 别冒泡到 document 的文件拖入逻辑
+      const target=e.target.closest('.card');
+      clearMarks();
+      if(target && target!==dragged && target.parentElement===grid){
+        const r=target.getBoundingClientRect();
+        grid.insertBefore(dragged, e.clientY<r.top+r.height/2 ? target : target.nextSibling);
+        changed();
+      }
+      dragged=null;
+    });
+
+    grid.addEventListener('dragend',()=>{
+      if(dragged) dragged.classList.remove('dragging');
+      clearMarks();
+      dragged=null;
+    });
+
+    const btn=document.getElementById('btnResetLayout');
+    if(btn) btn.addEventListener('click',()=>{
+      if(!confirm('恢复默认卡片顺序？你拖拽保存的布局会被清除（数据不受影响）。')) return;
+      try{ localStorage.removeItem(KEY); }catch(e){}
+      defaultIds.forEach(id=>{
+        const el=document.getElementById(id);
+        if(el && el.parentElement===grid) grid.appendChild(el);
+      });
+      document.dispatchEvent(new CustomEvent('bt:layoutchange'));
+      toast('已恢复默认布局');
+    });
+  }
+  return { init };
+})();
+CardLayout.init();
+
+/* =========================================================
  * 16. 左侧极简导航
  *  贴边短横线列；整列悬停滑出标题气泡；点击平滑滚动到区块；
  *  滚动监听高亮当前区块；区块 hidden（无数据）时对应的点同步隐藏。
  *  独立于 init：script 在 body 末尾执行时 DOM 已就绪，直接构建。
+ *  导航顺序从卡片 DOM 实时读取——卡片可被用户拖拽换序。
  * =======================================================*/
 (function(){
-  /* 顺序必须与页面上区块的先后一致：滚动高亮是「取最后一个顶部过线的区块」，
-     数组顺序错乱会让高亮在滚动时乱跳。带 hidden 的区块由下方 Observer 自动隐去。 */
-  const NAV_ITEMS=[
-    ['autoCard','自动任务'],
-    ['acctGrid','账号卡片'],
-    ['kpis','数据总览'],
-    ['modelPieCard','模型占比'],
-    ['clientPieCard','客户端占比'],
-    ['hourCard','分时分布'],
-    ['calCard','日历热力图'],
-    ['dailyCard','积分·Token·请求趋势'],
-    ['tokTrendCard','Token 趋势'],
-    ['modelTokTrendCard','各模型 Token 趋势'],
-    ['stackCard','各模型积分'],
-    ['costCard','折算费用'],
-    ['tokenTopCard','Token Top 10'],
-    ['toolCard','工具 Token'],
-    ['latCard','响应耗时'],
-    ['heatCard','模型×时段'],
-    ['topReqCard','高消耗请求'],
-    ['deltaCard','模型环比'],
-    ['clientTblCard','客户端明细'],
-    ['dayCard','每日汇总'],
-    ['rankCard','模型数据'],
-    ['sessCard','Session 消耗'],
-    ['detailCard','完整明细'],
-    ['reportCard','分析报告'],
-  ];
+  /* 顺序从卡片 DOM 实时读取——卡片可被用户拖拽换序，维护两份顺序会乱跳。
+     带 hidden 的区块由下方 Observer 自动隐去。 */
+  const NAV_LABELS={
+    autoCard:'自动任务', acctGrid:'账号卡片', kpis:'数据总览',
+    modelPieCard:'模型占比', clientPieCard:'客户端占比', hourCard:'分时分布',
+    calCard:'日历热力图', dailyCard:'积分·Token·请求趋势',
+    tokTrendCard:'Token 趋势', modelTokTrendCard:'各模型 Token 趋势',
+    stackCard:'各模型积分', costCard:'折算费用',
+    tokenTopCard:'Token Top 10', toolCard:'工具 Token', latCard:'响应耗时',
+    heatCard:'模型×时段', topReqCard:'高消耗请求', deltaCard:'模型环比',
+    clientTblCard:'客户端明细', dayCard:'每日汇总', rankCard:'模型数据',
+    sessCard:'Session 消耗', detailCard:'完整明细', reportCard:'分析报告',
+  };
+  const FIXED_NAV=['autoCard','acctGrid','kpis'];   // 不在主 grid 内、不参与拖拽
   const nav=document.getElementById('sideNav');
   if(!nav) return;
-  const items=NAV_ITEMS.map(([id,label])=>{
-    const el=document.getElementById(id);
-    if(!el) return null;
-    const b=document.createElement('button');
-    b.className='sn-item';b.type='button';b.dataset.target=id;
-    const lab=document.createElement('span');
-    lab.className='sn-label';lab.textContent=label;
-    const bar=document.createElement('span');
-    bar.className='sn-bar';
-    b.append(lab,bar);
-    b.addEventListener('click',()=>{
-      el.scrollIntoView({behavior:'smooth',block:'start'});
-      setActive(id);   // 点击立即点亮，不等滚动过程走完
-    });
-    nav.appendChild(b);
-    return {id,el,btn:b};
-  }).filter(Boolean);
-  if(!items.length) return;
+  let items=[], mo=null;
+
+  function navIds(){
+    const grid=document.getElementById('cardsGrid');
+    const dyn=grid ? [...grid.children]
+      .filter(el=>el.classList.contains('card') && NAV_LABELS[el.id])
+      .map(el=>el.id) : [];
+    return [...FIXED_NAV,...dyn];
+  }
+
+  function buildNav(){
+    nav.innerHTML='';
+    if(mo){ mo.disconnect(); mo=null; }
+    items=navIds().map(id=>{
+      const el=document.getElementById(id);
+      if(!el) return null;
+      const b=document.createElement('button');
+      b.className='sn-item';b.type='button';b.dataset.target=id;
+      const lab=document.createElement('span');
+      lab.className='sn-label';lab.textContent=NAV_LABELS[id];
+      const bar=document.createElement('span');
+      bar.className='sn-bar';
+      b.append(lab,bar);
+      b.addEventListener('click',()=>{
+        el.scrollIntoView({behavior:'smooth',block:'start'});
+        setActive(id);   // 点击立即点亮，不等滚动过程走完
+      });
+      nav.appendChild(b);
+      return {id,el,btn:b};
+    }).filter(Boolean);
+    if(!items.length) return;
+    mo=new MutationObserver(syncVisible);
+    items.forEach(it=>mo.observe(it.el,{attributes:true,attributeFilter:['hidden']}));
+    syncVisible();
+    spy();
+  }
 
   function setActive(id){
     items.forEach(it=>it.btn.classList.toggle('active',it.id===id));
@@ -6477,8 +6623,6 @@ async function loadFile(file){
   function syncVisible(){
     items.forEach(it=>{ it.btn.style.display=it.el.hidden?'none':''; });
   }
-  const mo=new MutationObserver(syncVisible);
-  items.forEach(it=>mo.observe(it.el,{attributes:true,attributeFilter:['hidden']}));
 
   /* 滚动高亮：取「顶部已过线（<=96px）的最后一个」区块；
      都在线下（页面顶部）时取第一个可见区块；无可见区块则全灭 */
@@ -6499,8 +6643,8 @@ async function loadFile(file){
     if(!ticking){ticking=true;requestAnimationFrame(spy);}
   },{passive:true});
 
-  syncVisible();
-  spy();
+  buildNav();
+  document.addEventListener('bt:layoutchange',buildNav);
 })();
 </script>
 </body>
