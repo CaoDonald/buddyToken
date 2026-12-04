@@ -86,7 +86,21 @@ function makeLoginTimeline(root) {
    * @param {string} app 'codebuddy-cli' | 'workbuddy-desktop'
    * @returns {string|null} uid
    */
-  return function loginAt(ts, app) {
+  /**
+   * 最后一个不晚于 ts 的真实切换备份时刻——「证据是否过时」的分界点。
+   * 账单时间锚给出的 uid 若产生在切换之前，说明它记的是切号前的账号，不可信。
+   */
+  function lastSwitchBefore(ts, app) {
+    if (!ts || !app) return null;
+    const list = backupsOf(app);
+    let idx = -1;
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].ts <= ts) idx = i; else break;
+    }
+    return idx < 0 ? null : list[idx].ts;
+  }
+
+  const loginAt = function (ts, app) {
     if (!ts || !app || !AUTH_DIR || !APP_AUTH_FILES || !APP_AUTH_FILES[app]) return null;
     const list = backupsOf(app);
     if (!list.length) return null;   // 没有备份链，无从判断
@@ -109,6 +123,8 @@ function makeLoginTimeline(root) {
     if (mtime > list[idx].ts + LAST_WRITE_GRACE_MS) return null;
     return uidOfFile(loginFile);
   };
+  loginAt.lastSwitchBefore = lastSwitchBefore;
+  return loginAt;
 }
 
 module.exports = { makeLoginTimeline };

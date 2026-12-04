@@ -78,15 +78,22 @@ function makeSessionResolver(root) {
    * @param {string} sid 会话 ID（429 行尾第二段）
    * @param {string} [rid] 429 请求的 requestId（行尾第一段；有则精确匹配）
    * @param {number} [atTs] 429 发生的毫秒时刻（时间锚，用于兜底路径）
+   * @param {object} [out] 回填证据 { uid, at, exact }：at = 证据记录的时刻，
+   *   exact = 精确命中 429 请求（而非时间锚兜底）。调用方据此做时态裁决。
    * @returns {string|null} uid
    */
-  return function resolveSession(sid, rid, atTs) {
+  return function resolveSession(sid, rid, atTs, out) {
     if (!sid) return null;
     const key = `${sid}|${rid || atTs || ''}`;
     const cached = sessionCache.get(key);
-    if (cached && (cached.uid || Date.now() - cached.at < NULL_TTL_MS)) return cached.uid;
+    if (cached && (cached.uid || Date.now() - cached.at < NULL_TTL_MS)) {
+      if (out && cached.uid) { out.uid = cached.uid; out.at = cached.evidenceAt; out.exact = cached.exact; }
+      return cached.uid;
+    }
 
     let uid = null;
+    let evidenceAt = 0;
+    let exact = false;
     try {
       const f = sessionFile(sid);
       if (f) {
@@ -105,7 +112,7 @@ function makeSessionResolver(root) {
 
           // 1) 精确匹配：这条就是 429 记录，按它自己的回合查账单
           if (rid && pd.error && String(pd.error.requestID || '').toLowerCase() === String(rid).toLowerCase()) {
-            if (crUid) { uid = crUid; break; }
+            if (crUid) { uid = crUid; evidenceAt = o.timestamp; exact = true; break; }
           }
           // 2) 时间锚：记住不晚于 429 时刻的最后一条计费记录
           if (crUid && (!atTs || o.timestamp <= atTs) && o.timestamp > anchorTs) {
@@ -113,10 +120,11 @@ function makeSessionResolver(root) {
             anchorUid = crUid;
           }
         }
-        if (!uid) uid = anchorUid;
+        if (!uid) { uid = anchorUid; evidenceAt = uid ? anchorTs : 0; }
       }
     } catch { /* 单个会话解析失败不影响其他 */ }
-    sessionCache.set(key, { uid, at: Date.now() });
+    if (out && uid) { out.uid = uid; out.at = evidenceAt; out.exact = exact; }
+    sessionCache.set(key, { uid, at: Date.now(), evidenceAt, exact });
     return uid;
   };
 }

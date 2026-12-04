@@ -16,14 +16,16 @@
  *        （请求级 + 会话级：jsonl 里那条失败记录 → 回合 → 官方账单 uid。
  *         账单是账号维度的权威归属；失败回合不计费时降为时间锚——429 前本会话
  *         最后一条计费记录的 uid，会话中途切号时它会过时，由第 2 层裁决）；
- *     2. 429 行首时刻 → 调用方传入的 loginAt 回调（时刻级裁决：把项目
- *        switch-backups/ 的备份链拼成「时刻 → 登录账号」区间表，见
- *         login-timeline.js。它直接回答「429 那一刻登录的是谁」——有答案即以它
- *         为准：与第 1 层冲突则弃用第 1 层（2026-10-25 实测：08:38:52 从 157
- *         切到 183，08:39:02 的 429 被 1 层时间锚锚给 157，这层改判 183）；
- *         CLI 热切换账号（无需重启进程、每次请求重读登录态）会让 pid 探测行
- *         过时，这层也是唯一还准的本地线索：2026-10-16 实测 09:52 启动的进程
- *         09:53 被切到另一账号，10:25 的 429 只有这层能归对）；
+ *     2. 429 请求的 UUIDv7 requestId 解出请求时刻 → 调用方传入的 loginAt 回调
+ *        （时刻级裁决：把项目 switch-backups/ 的备份链拼成「时刻 → 登录账号」
+ *        区间表，见 login-timeline.js）。与第 1 层冲突时按时态裁决，不再「有
+ *        答案即覆盖」：第 1 层的证据时刻晚于最后一次真实切换才采信，否则视为
+ *        切号前的旧归属、改采本层——2026-10-25：08:38:52 从 157 切到 183，
+ *        08:39:02 的 429 被 1 层时间锚锚给 157，本层改判 183；2026-12-04：
+ *        备份链断链时本层会误判，而同会话紧邻 429 的计费记录是可靠旁证。
+ *        CLI 热切换账号（无需重启进程、每次请求重读登录态）会让 pid 探测行
+ *        过时，这层也是唯一还准的本地线索：2026-10-16 实测 09:52 启动的进程
+ *        09:53 被切到另一账号，10:25 的 429 只有这层能归对）；
  *     3. 行内 `[pid=N]` → 同窗口全部日志文件的 `[AuthDoInitProbe] … uid=` 表
  *        （进程级：探测行 = 进程启动时刻的登录快照。桌面端切换账号要重启、
  *         该假设成立；CLI 侧会过时，仅作前两层都拿不到时的近似）；
@@ -97,6 +99,17 @@ function parseResetAt(m) {
   const iso = `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}+08:00`;
   const ms = Date.parse(iso);
   return Number.isFinite(ms) ? ms : 0;
+}
+
+/**
+ * UUIDv7 requestId（32 位 hex，无连字符）前 12 位 = 48 位毫秒时刻 → 请求发出时刻。
+ * 日志行首时刻是「失败写出时刻」，可能晚于请求时刻；时态判据一律以请求时刻为准
+ * （对齐 workbuddy-switch 的 request_time_of）。非 UUIDv7 / 越界返回 0。
+ */
+function parseRequestAt(requestId) {
+  if (!requestId || !/^[0-9a-f]{12}/i.test(requestId)) return 0;
+  const ms = parseInt(requestId.slice(0, 12), 16);
+  return ms > 1420070400000 && ms < 2051222400000 ? ms : 0;  // 2015 ~ 2035
 }
 
 /**
@@ -227,7 +240,7 @@ function scanLogFile(file) {
 
     const pidM = line.match(PID_RE);
     // ts = 该行写入时刻（时间锚：resolveSession 拿它筛「429 之前」的计费记录）
-    events.push({ resetAt, sessionId, requestId, model, pid: pidM ? pidM[1] : null, ts: parseLineTs(line), file });
+    events.push({ resetAt, sessionId, requestId, requestAt: parseRequestAt(requestId), model, pid: pidM ? pidM[1] : null, ts: parseLineTs(line), file });
   }
   return { uid, pidUid, events };
 }
@@ -279,7 +292,8 @@ function scanRateLimits({ currentUid = null, resolveSession = null, loginAt = nu
             hits: 0,
             pid: ev.pid || null,
             refs: [],         // [sid, rid] 对：归因第一层用（组内可能有多个会话）
-            ts: 0,            // 组内第一条带时刻的行（时间锚）
+            ts: 0,            // 组内第一条带时刻的行（兜底时间锚）
+            requestAt: 0,     // UUIDv7 requestId 解出的请求发出时刻（时态判据基准）
             file,
             models: new Set(),
           };
@@ -295,6 +309,7 @@ function scanRateLimits({ currentUid = null, resolveSession = null, loginAt = nu
           }
         }
         if (!g.ts && ev.ts) g.ts = ev.ts;
+        if (!g.requestAt && ev.requestAt) g.requestAt = ev.requestAt;
         if (ev.model) g.models.add(ev.model);
       }
     }
@@ -322,6 +337,7 @@ function scanRateLimits({ currentUid = null, resolveSession = null, loginAt = nu
     }
     for (const m of g.models) pool.models.add(m);
     if (g.ts && (!pool.ts || g.ts < pool.ts)) pool.ts = g.ts;
+    if (!pool.requestAt && g.requestAt) pool.requestAt = g.requestAt;
     if (g.pid && !pool.pids.includes(g.pid)) pool.pids.push(g.pid);
   }
 
@@ -338,23 +354,39 @@ function scanRateLimits({ currentUid = null, resolveSession = null, loginAt = nu
   const byUid = new Map();
   for (const g of pools) {
     if (g.resetAt <= Date.now()) continue;   // 已过官方恢复时刻，视为已恢复
+    // 请求发出时刻（UUIDv7 requestId 解码），比日志行首时刻更接近 429 本身；
+    // 时态判据一律以它为准，避免用「写出时刻」误判切号前后。
+    const requestAt = g.requestAt || g.ts;
+
     let uid = null;
+    let evidence = null;   // 第 1 层的归属及其证据时刻 { uid, at, exact }
     if (resolveSession) {
       for (const [sid, rid] of g.refs) {
-        try { uid = resolveSession(sid, rid, g.ts) || null; } catch { uid = null; }
-        if (uid) break;
+        const d = {};
+        try { uid = resolveSession(sid, rid, requestAt, d) || null; } catch { uid = null; }
+        if (uid) { evidence = d.uid ? d : null; break; }
       }
     }
-    // 时刻级交叉验证：第 1 层的时间锚取「429 前本会话最后一条计费记录」的 uid，
-    // 会话中途切号、新账号首个请求就 429（切号往往正是因为旧账号被限）时，锚到
-    // 的仍是切号前的账号。loginAt 回放 switch-backups 备份链、直接回答「429
-    // 时刻登录的是谁」，有答案即以它为准。第 1 层的账单精确匹配理论上不会与它
-    // 冲突（账单 uid = 请求发出时的登录者），冲突极大概率是时间锚被切号污染。
-    if (loginAt && g.ts) {
-      let luid = null;
-      try { luid = loginAt(g.ts, g.app) || null; } catch { luid = null; }
-      if (luid && uid !== luid) uid = luid;
+
+    let luid = null;
+    if (loginAt && requestAt) {
+      try { luid = loginAt(requestAt, g.app) || null; } catch { luid = null; }
     }
+
+    // 两层冲突按时态裁决，不再「有答案即覆盖」：证据时刻早于最后一次真实切换
+    // ⇒ 记的是切号前账号、过时，采信 loginAt；证据晚于切换（或无切换记录）
+    // ⇒ 请求级证据更可靠，维持第 1 层；账单精确命中带官方背书，一律不覆盖。
+    // 这样 10-25「切号后首请求 429」仍由 loginAt 改判，而 12-04「备份链断裂」
+    // 时不再把对的账单归属覆盖成错的。
+    if (luid && uid && luid !== uid) {
+      const lastSwitch = loginAt && loginAt.lastSwitchBefore
+        ? loginAt.lastSwitchBefore(requestAt, g.app) : null;
+      if (!(evidence && evidence.exact)
+          && evidence && evidence.at && lastSwitch && evidence.at < lastSwitch) uid = luid;
+    } else if (luid && !uid) {
+      uid = luid;
+    }
+
     if (!uid && g.pids.length) {
       for (const p of g.pids) {
         uid = pidUidAll.get(p) || null;
@@ -369,11 +401,18 @@ function scanRateLimits({ currentUid = null, resolveSession = null, loginAt = nu
     // 全池都没解析出模型时才留「未知模型」。
     const models = g.models.size ? [...g.models] : [null];
     for (const model of models) {
-      // 同账号 + 同模型 + 同恢复时刻 = 同一次限流：正常已被上方事件池合并吸收，
-      // 这里只是双保险（如未来聚合口径变化再次拆开时仍不出重复行）。
+      // 同账号同模型只保留官方恢复时刻最晚的一条（对齐 workbuddy-switch
+      // 的 build_payload）：同模型多轮限流旧轮已先恢复，展示最新那轮才反映真实状态。
       const list = byUid.get(uid);
-      const dup = list.find((l) => l.model === model && Math.abs(l.resetAt - g.resetAt) < 1000);
-      if (dup) { dup.hits += g.hits; continue; }
+      const existing = list.find((l) => l.model === model);
+      if (existing) {
+        existing.hits += g.hits;
+        if (g.resetAt > existing.resetAt) {
+          existing.resetAt = g.resetAt;
+          existing.source = g.source;
+        }
+        continue;
+      }
       list.push({ model, resetAt: g.resetAt, source: g.source, hits: g.hits });
     }
   }
@@ -408,4 +447,4 @@ function getRateLimits({ cacheMs = 60000, force = false, currentUid = null, reso
   return _cache;
 }
 
-module.exports = { getRateLimits, scanRateLimits, _internals: { parseResetAt, collectLogFiles } };
+module.exports = { getRateLimits, scanRateLimits, _internals: { parseResetAt, parseRequestAt, collectLogFiles } };
