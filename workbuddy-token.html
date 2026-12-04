@@ -564,6 +564,23 @@ table.cal td.cal-cell.has:hover{
   line-height:1;padding:0 6px;border-radius:6px}
 .modal-head .x:hover{background:#f0f3fa;color:var(--text)}
 .modal-body{padding:8px 12px 16px;overflow:auto}
+
+/* ---------- 右侧抽屉：自动任务（从「⋯ 更多」打开） ---------- */
+.drawer{position:fixed;inset:0;z-index:210}
+.drawer[hidden]{display:none}
+.drawer-mask{position:absolute;inset:0;background:rgba(20,28,45,.42);backdrop-filter:blur(3px)}
+.drawer-panel{position:absolute;top:0;right:0;bottom:0;width:min(460px,100vw);background:#fff;
+  box-shadow:-14px 0 40px rgba(20,28,45,.22);display:flex;flex-direction:column;
+  animation:drawer-in .22s ease-out}
+@keyframes drawer-in{from{transform:translateX(32px);opacity:.5}to{transform:translateX(0);opacity:1}}
+.drawer-x{position:absolute;top:16px;right:18px;z-index:2;width:30px;height:30px;line-height:1;
+  border:0;border-radius:8px;background:#f2f5fc;color:#8b98b3;font-size:19px;cursor:pointer;
+  font-family:inherit}
+.drawer-x:hover{background:#e7ecf9;color:var(--text)}
+.drawer-body{padding:16px 18px 24px;overflow:auto;flex:1}
+.drawer-body .auto-card{margin-bottom:0}
+.drawer-body #autoCard > h3{padding-right:36px}
+.drawer-empty{padding:24px 2px 8px;color:var(--muted);font-size:13px;line-height:1.8}
 .snap{display:flex;align-items:center;gap:14px;padding:12px;border-radius:10px;transition:.14s}
 .snap:hover{background:#f7f9ff}
 .snap+.snap{border-top:1px solid #f2f5fa}
@@ -609,6 +626,7 @@ table.cal td.cal-cell.has:hover{
     <div class="menu-wrap">
       <button class="btn" id="btnMore" title="同步、数据管理与导出等操作">⋯ 更多</button>
       <div class="menu" id="moreMenu" hidden>
+        <button class="menu-item" id="btnAutoDrawer" title="打开右侧抽屉：查看并开启自动签到、自动猫猫、自动切换账号、自动刷新积分">🤖 自动任务</button>
         <button class="menu-item" id="btnSyncCredits" title="只同步积分：拉取官方账单与各账号积分余额。账单还是空的（初始化）时自动拉全部历史，之后每次只拉最近 7 天增量。需要本地服务——请用「打开看板.bat」打开看板">💰 同步积分</button>
         <button class="menu-item" id="btnSyncTokens" title="只同步 Token：重扫本地会话记录（~/.workbuddy、~/.codebuddy）。不开服务也能用；通过本地服务打开时会连带刷新页面数据">🔄 同步 Token</button>
         <button class="menu-item" id="btnScan" title="授权本地会话目录（~/.workbuddy 或 ~/.codebuddy），让页面自己扫描会话记录。只需授权一次，之后导入账单会自动匹配">📁 连接本地会话</button>
@@ -697,51 +715,6 @@ table.cal td.cal-cell.has:hover{
       </button>
       <div class="statline" id="statLine"></div>
       <button class="pin-toggle" id="pinToggle" type="button" aria-pressed="false"></button>
-    </section>
-
-    <!-- 自动任务：chip 开关 + 周期说明 + 上次成功/失败时间（连上本地服务才显示） -->
-    <section class="card auto-card no-print" id="autoCard" hidden>
-      <h3><span class="dot"></span>🤖 自动任务
-        <span class="tag" id="autoHint">点击「已关闭」开启 · 开关保存在本地服务</span>
-      </h3>
-      <div class="auto-rows">
-        <div class="auto-row" data-auto="checkin">
-          <div class="auto-line1">
-            <i class="auto-dot"></i><span class="auto-name">自动签到</span>
-            <span class="auto-cycle" title="执行周期，可在 auto-config.json 里调整"></span>
-            <button class="chip auto-chip" type="button">已关闭</button>
-          </div>
-          <div class="auto-desc">到点为<b>全部账号</b>自动签到领积分。签到接口幂等：当天已签到的账号自动跳过，不会重复提交；手动点「✅ 签到」不受影响。</div>
-          <div class="auto-detail" hidden></div>
-        </div>
-        <div class="auto-row" data-auto="travel">
-          <div class="auto-line1">
-            <i class="auto-dot"></i><span class="auto-name">自动猫猫</span>
-            <span class="auto-cycle" title="执行周期，可在 auto-config.json 里调整"></span>
-            <button class="chip auto-chip" type="button">已关闭</button>
-          </div>
-          <div class="auto-desc">按旅行状态机自动照看<b>全部账号</b>的猫猫：空闲就派出、到点自动领奖励、旅行中等待。查得勤才能在到达后第一时间领奖，不漏领每日积分。</div>
-          <div class="auto-detail" hidden></div>
-        </div>
-        <div class="auto-row" data-auto="switch">
-          <div class="auto-line1">
-            <i class="auto-dot"></i><span class="auto-name">自动切换账号</span>
-            <span class="auto-cycle" title="执行周期，可在 auto-config.json 里调整"></span>
-            <button class="chip auto-chip" type="button">已关闭</button>
-          </div>
-          <div class="auto-desc">发现某账号积分将在 <b><span class="auto-horizon">14</span> 天内到期</b>且还没用完时，自动把 <b>WorkBuddy 桌面端</b>与 <b>CodeBuddy CLI</b> 都切换到它，优先用掉即将过期的积分。桌面端仅在其正在运行时才会重启生效；切换前自动备份登录态，可随时手动切回。</div>
-          <div class="auto-detail" hidden></div>
-        </div>
-        <div class="auto-row" data-auto="refresh">
-          <div class="auto-line1">
-            <i class="auto-dot"></i><span class="auto-name">自动刷新积分</span>
-            <span class="auto-cycle" title="执行周期，可在 auto-config.json 里调整"></span>
-            <button class="chip auto-chip" type="button">已关闭</button>
-          </div>
-          <div class="auto-desc">定时拉取官方账单与<b>各账号余额</b>，数据文件增量合并、历史不丢。开启后看板余额自动保持新鲜，无需手动点「💰 同步积分」。</div>
-          <div class="auto-detail" hidden></div>
-        </div>
-      </div>
     </section>
 
     <!-- 账号积分余额：由官方接口自动同步，与本地 Token 数据无关 -->
@@ -843,7 +816,8 @@ table.cal td.cal-cell.has:hover{
         <h3><span class="dot"></span>模型数据 <span class="tag">默认按请求数 · 点表头排序</span></h3>
         <div class="tbl-scroll" style="max-height:420px"><table class="tbl" id="tblRank"></table></div>
         <p class="rank-note">
-          口径：<b>每积分 Token = 该模型 Token 合计 ÷ 积分合计</b>，即「花 1 积分能换到多少 Token」。
+          口径：<b>每积分 Token = 该模型趋势线最新一条（最后一个有样本的时间桶）的 Token ÷ 积分</b>，即「当前花 1 积分能换到多少 Token」。
+          格子里的数字与下方走势线最右端的最新点一致；全期总量比会被早期高比率时段拉高，已不再采用。
           含免费额度（0 积分）在内的模型会单独标注，不参与比率排序。
           <br>
           <b>解读提醒</b>：这个数字低不代表模型差——复杂任务才会用强模型，它天然 Token 多、积分高。
@@ -893,6 +867,60 @@ table.cal td.cal-cell.has:hover{
 <nav class="side-nav no-print" id="sideNav" aria-label="页面导航"></nav>
 
 <div id="modalRoot"></div>
+
+<!-- 右侧抽屉：自动任务（原主页面卡片，由「⋯ 更多 → 🤖 自动任务」打开） -->
+<div class="drawer no-print" id="autoDrawer" hidden>
+  <div class="drawer-mask" id="autoDrawerMask"></div>
+  <aside class="drawer-panel" role="dialog" aria-modal="true" aria-label="自动任务">
+    <button class="drawer-x" id="autoDrawerClose" type="button" title="关闭">×</button>
+    <div class="drawer-body">
+      <div class="drawer-empty" id="autoDrawerEmpty" hidden>未连接本地服务，无法读取自动任务开关。请用「打开看板.bat」打开看板。</div>
+      <section class="card auto-card" id="autoCard" hidden>
+        <h3><span class="dot"></span>🤖 自动任务
+          <span class="tag" id="autoHint">点击「已关闭」开启 · 开关保存在本地服务</span>
+        </h3>
+        <div class="auto-rows">
+          <div class="auto-row" data-auto="checkin">
+            <div class="auto-line1">
+              <i class="auto-dot"></i><span class="auto-name">自动签到</span>
+              <span class="auto-cycle" title="执行周期，可在 auto-config.json 里调整"></span>
+              <button class="chip auto-chip" type="button">已关闭</button>
+            </div>
+            <div class="auto-desc">到点为<b>全部账号</b>自动签到领积分。签到接口幂等：当天已签到的账号自动跳过，不会重复提交；手动点「✅ 签到」不受影响。</div>
+            <div class="auto-detail" hidden></div>
+          </div>
+          <div class="auto-row" data-auto="travel">
+            <div class="auto-line1">
+              <i class="auto-dot"></i><span class="auto-name">自动猫猫</span>
+              <span class="auto-cycle" title="执行周期，可在 auto-config.json 里调整"></span>
+              <button class="chip auto-chip" type="button">已关闭</button>
+            </div>
+            <div class="auto-desc">按旅行状态机自动照看<b>全部账号</b>的猫猫：空闲就派出、到点自动领奖励、旅行中等待。查得勤才能在到达后第一时间领奖，不漏领每日积分。</div>
+            <div class="auto-detail" hidden></div>
+          </div>
+          <div class="auto-row" data-auto="switch">
+            <div class="auto-line1">
+              <i class="auto-dot"></i><span class="auto-name">自动切换账号</span>
+              <span class="auto-cycle" title="执行周期，可在 auto-config.json 里调整"></span>
+              <button class="chip auto-chip" type="button">已关闭</button>
+            </div>
+            <div class="auto-desc">发现某账号积分将在 <b><span class="auto-horizon">14</span> 天内到期</b>且还没用完时，自动把 <b>WorkBuddy 桌面端</b>与 <b>CodeBuddy CLI</b> 都切换到它，优先用掉即将过期的积分。桌面端仅在其正在运行时才会重启生效；切换前自动备份登录态，可随时手动切回。</div>
+            <div class="auto-detail" hidden></div>
+          </div>
+          <div class="auto-row" data-auto="refresh">
+            <div class="auto-line1">
+              <i class="auto-dot"></i><span class="auto-name">自动刷新积分</span>
+              <span class="auto-cycle" title="执行周期，可在 auto-config.json 里调整"></span>
+              <button class="chip auto-chip" type="button">已关闭</button>
+            </div>
+            <div class="auto-desc">定时拉取官方账单与<b>各账号余额</b>，数据文件增量合并、历史不丢。开启后看板余额自动保持新鲜，无需手动点「💰 同步积分」。</div>
+            <div class="auto-detail" hidden></div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </aside>
+</div>
 
 <script>
 /* =========================================================
@@ -1159,7 +1187,11 @@ function modelPill(key){
  * =======================================================*/
 const state = {
   all: [], fileName: '', sheetName: '',
-  filters: { from:'', to:'', fromTs:0, toTs:0, models:new Set(), sources:new Set(), clients:new Set(), accounts:new Set(), machines:new Set() },
+  // followQ：当前日期窗口是否「跟随数据最新一天」。存快捷按钮的 data-q（'60'/'7'/'today'/'all'…），
+  // 空串＝用户手动指定了日期或选了时间级快捷（近30分/1时/3时），窗口就不再自动挪动。
+  // 有了它，页面开着点同步拉到新一天的数据时，窗口右端才会跟着走到最新一天，
+  // 否则新数据一直落在窗口之外、看着像没刷新。
+  filters: { from:'', to:'', fromTs:0, toTs:0, followQ:'', models:new Set(), sources:new Set(), clients:new Set(), accounts:new Set(), machines:new Set() },
   charts: {},
   tokenLoaded: false,   // token-usage-data.js 是否成功加载
   tokenMatch: null,     // { hit, miss, noId, total, rate } —— 基于全量 state.all，不随筛选变化
@@ -1972,10 +2004,10 @@ function renderAccounts(){
   const ordered = list;
   const priorityUid = (ordered.find(a => (a.remaining > 0) || soonExpireAt(a, now) !== null) || {}).uid || null;
 
-  // 卡片列宽随数量走：3 个一行三张（c4）；4 个拆成两排、每排两张（c6）；
-  // 1~2 个保持半宽；5 个及以上按一行三张往下排
+  // 卡片列宽随数量走：3 个及以上一行三张（c4，4 个时第 4 张换行）；
+  // 1~2 个保持半宽。窄屏由 .c4 的媒体查询统一降为单列。
   const cnt = ordered.length;
-  const cardSpan = (cnt === 4 || cnt <= 2) ? 'c6' : 'c4';
+  const cardSpan = cnt <= 2 ? 'c6' : 'c4';
 
   const cards = ordered.map(a => {
     const usedPct = a.total ? (a.used / a.total * 100) : 0;
@@ -3204,7 +3236,9 @@ function buildModelSeries(d, f){
       s.count.push(b.count);
       s.pts.push(b.pts);
       s.tk.push(b.tk);
-      s.perPoint.push(b.pts > 0 ? b.tk / b.pts : null);
+      // 有积分但没关联到 token 的桶同样记 null：0 会把比率瞬间砸穿，
+      // 也会被「取最新一条」当成当前值显示出来
+      s.perPoint.push(b.pts > 0 && b.tk > 0 ? b.tk / b.pts : null);
       s.perReq.push(b.count > 0 ? b.pts / b.count : null);
       s.cacheRate.push(b.tkIn > 0 ? b.tkCr / b.tkIn : null);
       if(b.lats.length){
@@ -3512,7 +3546,7 @@ function renderCost(d){
       口径：<b>折算费用 = (未命中输入 × 入价 + 缓存读 × 缓存价 + 输出 × 出价) ÷ 100 万</b>，
       其中 <b>未命中输入 = 输入总量 − 缓存读</b>。      <b>¥/M = 折算费用 ÷ 总量 × 100 万</b>，
       是叠加缓存命中后的实际每百万 token 成本，与上方刊例单价口径不同。
-      <b>Token/积分 = 总量 ÷ 积分消耗</b>，与「模型数据」卡口径一致；免费模型（0 积分）无此值，显示 —。
+      <b>Token/积分 = 总量 ÷ 积分消耗</b>（全期口径；模型数据卡该列已改为取趋势最新一条，两处口径不同）；免费模型（0 积分）无此值，显示 —。
       DeepSeek 官方分峰谷价（工作日 9–12、14–18 点为峰时，谷时半价），按请求时刻分别计价；
       有峰谷的模型单价格显示「峰价/谷价」，<b>排序按峰价</b>，各模型的峰 / 谷行数见模型名悬浮提示。
       <b>单价全部取自各家官方开放平台定价页</b>：DeepSeek API 文档中文页（官方人民币标价）、
@@ -3536,15 +3570,26 @@ function renderModelRank(d){
   // 走势序列：按当前筛选范围分桶，每模型 × 每指标一条时间序列
   const ms = buildModelSeries(d, state.filters);
 
-  // 按 state.rank 排序。免费的「每积分 Token」视为无穷大，
+  // 「每积分 Token」取趋势线最新一条（最后一个有样本的桶）。
+  // 全期总量比会被早期高比率时段拉高，跟当前消耗对不上。
+  const ppLatestOf = key => {
+    const a = (ms.series.get(key) || {}).perPoint;
+    if(!a) return null;
+    for(let i = a.length - 1; i >= 0; i--) if(a[i] != null) return a[i];
+    return null;
+  };
+
+  // 按 state.rank 排序。免费 / 无样本的「每积分 Token」视为无穷大，
   // 这样降序排在最前、升序排在最后，符合数值直觉。
   const { sort, dir } = state.rank;
   const sign = dir === 'desc' ? -1 : 1;
   const list = [...s.modelRank].sort((a, b) => {
     let va = a[sort], vb = b[sort];
     if(sort === 'perPoint'){
-      va = a.free ? Infinity : (va || 0);
-      vb = b.free ? Infinity : (vb || 0);
+      va = ppLatestOf(a.key);
+      vb = ppLatestOf(b.key);
+      va = a.free || va == null ? Infinity : va;
+      vb = b.free || vb == null ? Infinity : vb;
     }
     // 没有耗时数据的模型（--light 产物、或没关联到本地记录）始终沉底，
     // 不参与升降序——否则它们会被当成 0 混在真实值中间。
@@ -3565,6 +3610,7 @@ function renderModelRank(d){
 
   const rows = list.map(m => {
     const sr = ms.series.get(m.key);
+    const ppLatest = ppLatestOf(m.key);
     // 「请求数」为 0 而 token 有值 = 这些回合没有官方计费记录（自定义模型走本地
     // 直达，账单里永远没有）。给个说明，免得被当成数据错误。
     const noBill = m.count > 0 && m.pts === 0 && m.tk > 0;
@@ -3575,7 +3621,9 @@ function renderModelRank(d){
       ${sparkTd(fmtTok(m.tk), sr, 'tk')}
       ${m.free
         ? `<td class="num"><span class="free-tag">免费</span></td>`
-        : sparkTd(`<span style="font-weight:600">${fmtTok(m.perPoint)}</span>`, sr, 'perPoint')}
+        : sparkTd(ppLatest == null
+            ? '<span style="color:#8b98b3">—</span>'
+            : `<span style="font-weight:600">${fmtTok(ppLatest)}</span>`, sr, 'perPoint')}
       ${sparkTd(`<span style="color:#6b7891"${
         m.latP50 != null && m.latN < 60 ? ` title="样本仅 ${m.latN} 条，参考价值有限"` : ''}>${
         m.latP50 != null
@@ -5333,9 +5381,16 @@ function openSparkModal(model, metric){
 
   const colT = (RANK_COLS.find(c => c.k === metric) || {}).t || metric;
   const valid = vals.filter(v => v != null);
+  // 全期总量比（表格改版前的口径）也画进图里，方便对比「当前 vs 全期」
+  let fullRate = null;
+  if(metric === 'perPoint' && sr){
+    const sp = sr.pts.reduce((a, b) => a + b, 0), st = sr.tk.reduce((a, b) => a + b, 0);
+    if(sp > 0) fullRate = st / sp;
+  }
   const W = 920, H = 380, L = 70, R = 16, T = 34, B = 42;
   const iw = W - L - R, ih = H - T - B;
   let min = Math.min(...valid), max = Math.max(...valid);
+  if(fullRate != null){ min = Math.min(min, fullRate); max = Math.max(max, fullRate); }
   if(min === max){ min -= Math.abs(min) * 0.1 + 1; max += Math.abs(max) * 0.1 + 1; }
   const pad = (max - min) * 0.08; min -= pad; max += pad;
   const px = i => L + (vals.length > 1 ? i / (vals.length - 1) * iw : iw / 2);
@@ -5365,6 +5420,12 @@ function openSparkModal(model, metric){
     return `<line x1="${L}" y1="${y}" x2="${W-R}" y2="${y}" stroke="#eef1f8"/>` +
            `<text x="${L-8}" y="${(+y + 4).toFixed(1)}" text-anchor="end" font-size="11" fill="#8b98b3">${meta.fmt(v)}</text>`;
   }).join('');
+  // 全期总量比参考线：橙色横虚线 + 值标注，y 落在绘图区内
+  const fullLine = fullRate == null ? '' : (() => {
+    const y = py(fullRate);
+    return `<line x1="${L}" y1="${y.toFixed(1)}" x2="${W - R}" y2="${y.toFixed(1)}" stroke="#d99b2b" stroke-width="1.8" stroke-dasharray="7 4"/>` +
+           `<text x="${L + 6}" y="${Math.max(T + 13, y - 5).toFixed(1)}" font-size="11.5" font-weight="600" fill="#b5791a">全期总量比 ${meta.fmt(fullRate)}</text>`;
+  })();
   // X 轴：约 10 个时间刻度（按桶粒度格式化）
   const step = Math.max(1, Math.ceil(vals.length / 10));
   const fmtT = ms.unitMs === 3600000
@@ -5393,6 +5454,7 @@ function openSparkModal(model, metric){
               ${dashed ? `<path d="${dashed}" fill="none" stroke="#b9c5e6" stroke-width="1.6" stroke-dasharray="5 4" stroke-linecap="round"/>` : ''}
               ${solid ? `<path d="${solid}" fill="none" stroke="#7d8db4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>` : ''}
               ${dots.join('')}
+              ${fullLine}
               <line id="hovLine" y1="${T}" y2="${H - B}" stroke="#4c6fff" stroke-dasharray="3 3" visibility="hidden"/>
               <circle id="hovDot" r="4" fill="#fff" stroke="#4c6fff" stroke-width="2" visibility="hidden"/>
               <text id="hovTxt" x="${L + 4}" y="18" font-size="12.5" font-weight="600" fill="#1f2d4d" visibility="hidden"></text>
@@ -5400,7 +5462,7 @@ function openSparkModal(model, metric){
             </svg>
           </div>
           <div style="font-size:11.5px;color:#8b98b3;margin-top:8px">
-            实线为实测段；虚线为无样本区间的补线（不硬凑 0）。悬停查看各桶的具体值，Esc 或点 × 关闭。
+            实线为实测段；虚线为无样本区间的补线（不硬凑 0）${fullRate != null ? '；橙色横虚线为全期总量比（表格改版前的数字）' : ''}。悬停查看各桶的具体值，Esc 或点 × 关闭。
           </div>
         </div>
       </div>
@@ -5712,14 +5774,37 @@ function applyDataset(rows, sheet, fileName){
   const dates = [...new Set(rows.map(x => x.date))].sort();
   const minD = dates[0], maxD = dates[dates.length - 1];
 
+  /** 以数据最后一天为右端、往前 n 天的窗口（两端夹在数据实际首尾之内）。 */
+  const recentFrom = n => {
+    const d = parseDs(maxD);
+    d.setDate(d.getDate() - (n - 1));
+    return { from: fmtDate(d) < minD ? minD : fmtDate(d), to: maxD };
+  };
+
   // 日期范围只扩不缩；打开看板时若还没有范围（首次导入 / 刚清空筛选），
   // 默认落在最近 DEFAULT_RECENT_DAYS 天——数据够长时不必每次都从最早那天看起
   if(!state.filters.from && !state.filters.to){
-    const d = parseDs(maxD);
-    d.setDate(d.getDate() - (DEFAULT_RECENT_DAYS - 1));
-    state.filters.to = maxD;
-    state.filters.from = fmtDate(d) < minD ? minD : fmtDate(d);   // 数据不满窗口就退回首日
+    const w = recentFrom(DEFAULT_RECENT_DAYS);
+    state.filters.from = w.from;
+    state.filters.to   = w.to;
+    state.filters.followQ = String(DEFAULT_RECENT_DAYS);
     markQuick(String(DEFAULT_RECENT_DAYS));
+  }else if(state.filters.followQ && !state.filters.fromTs && !state.filters.toTs){
+    // 窗口处于「跟随最近 N 天 / 全部」态：数据往前长了一天（点了同步拉到新数据）
+    // 就整窗平移，右端始终停在最新一天。否则页面开着点同步，新数据落在窗口之外，
+    // 图表一根柱都不动，看着就像同步没生效。
+    const q = state.filters.followQ;
+    if(q === 'all'){
+      state.filters.from = minD;
+      state.filters.to   = maxD;
+    }else{
+      const n = q === 'today' ? 1 : (q === '1y' ? 365 : +q);
+      if(n > 0){
+        const w = recentFrom(n);
+        state.filters.from = w.from;
+        state.filters.to   = w.to;
+      }
+    }
   }
   if(!state.filters.from || state.filters.from < minD) state.filters.from = minD;
   if(!state.filters.to   || state.filters.to   > maxD) state.filters.to   = maxD;
@@ -6066,11 +6151,13 @@ async function loadFile(file){
 
   $('dateFrom').addEventListener('change', e => {
     state.filters.from = e.target.value; state.filters.fromTs = 0;
+    state.filters.followQ = '';   // 手动改日期：窗口不再跟随数据往后长
     markQuick('');   // 手动改日期，快捷按钮全部熄灭
     render();
   });
   $('dateTo').addEventListener('change',   e => {
     state.filters.to = e.target.value; state.filters.toTs = 0;
+    state.filters.followQ = '';   // 手动改日期：窗口不再跟随数据往后长
     markQuick('');
     render();
   });
@@ -6119,16 +6206,23 @@ async function loadFile(file){
       if(!dates.length) return;
       $('dateFrom').value = dates[0]; $('dateTo').value = dates[dates.length-1];
       state.filters.from = dates[0];  state.filters.to = dates[dates.length-1];
+      state.filters.followQ = 'all';   // 固定全区间，但右端跟随数据延伸（同步拉到新一天就纳进来）
       clearTs();
       render();
       markQuick(q);
       return;
     }
-    if(q === '30m'){ if(setRecentMs(30 * 60e3)) markQuick(q); return; }
-    if(q === '1h'){  if(setRecentMs(3600e3))     markQuick(q); return; }
-    if(q === '3h'){  if(setRecentMs(3 * 3600e3)) markQuick(q); return; }
+    if(q === '30m' || q === '1h' || q === '3h'){
+      // 时间级快捷：按数据最新一条截时间戳，窗口本来就会跟到最新数据，不需要另外平移
+      const ms = q === '30m' ? 30*60e3 : (q === '1h' ? 3600e3 : 3*3600e3);
+      if(setRecentMs(ms)){ state.filters.followQ = ''; markQuick(q); }
+      return;
+    }
     // +'1y' 是 NaN，必须单独翻译；其余数字（3/7/14/30/60/180）直接用
-    if(setRecentDays(q === 'today' ? 1 : (q === '1y' ? 365 : +q))) markQuick(q);
+    if(setRecentDays(q === 'today' ? 1 : (q === '1y' ? 365 : +q))){
+      state.filters.followQ = q;    // 记住「跟随最近 N 天」，下次同步拉到新数据就整窗平移到最新
+      markQuick(q);
+    }
   };
 
   $('quickBtns').addEventListener('click', e => {
@@ -6279,6 +6373,25 @@ async function loadFile(file){
     // 菜单项自己的 click 会冒泡到 document，顺带收起菜单，不必单独处理
     document.addEventListener('click', () => { menu.hidden = true; });
     document.addEventListener('keydown', e => { if(e.key === 'Escape') menu.hidden = true; });
+  })();
+
+  /* 右侧抽屉：自动任务从主页面挪进「⋯ 更多 → 🤖 自动任务」 */
+  (() => {
+    const drawer = $('autoDrawer'), btn = $('btnAutoDrawer');
+    if(!drawer || !btn) return;
+    const close = () => { drawer.hidden = true; };
+    btn.addEventListener('click', () => {
+      const card = $('autoCard');
+      const empty = $('autoDrawerEmpty');
+      if(empty) empty.hidden = !(card && card.hidden);   // 未连服务时给一句提示，不留空抽屉
+      drawer.hidden = false;
+      const menu = $('moreMenu'); if(menu) menu.hidden = true;
+    });
+    $('autoDrawerClose').addEventListener('click', close);
+    $('autoDrawerMask').addEventListener('click', close);
+    document.addEventListener('keydown', e => {
+      if(e.key === 'Escape' && !drawer.hidden) close();
+    });
   })();
 
   /* ⚡ 一键同步 = 积分 + Token 串行跑一遍（离线时退化为只重扫 Token） */
@@ -6528,7 +6641,11 @@ const CardLayout = (() => {
         const r=target.getBoundingClientRect();
         grid.insertBefore(dragged, e.clientY<r.top+r.height/2 ? target : target.nextSibling);
         changed();
+        toast('卡片布局已保存');
       }
+      // 这里必须先清样式再置空：dragend 里的清理依赖 dragged 还在，
+      // drop 已经置空的话虚线蓝框会一直留在卡片上（看起来像没保存成功）。
+      dragged.classList.remove('dragging');
       dragged=null;
     });
 
@@ -6565,7 +6682,7 @@ CardLayout.init();
   /* 顺序从卡片 DOM 实时读取——卡片可被用户拖拽换序，维护两份顺序会乱跳。
      带 hidden 的区块由下方 Observer 自动隐去。 */
   const NAV_LABELS={
-    autoCard:'自动任务', acctGrid:'账号卡片', kpis:'数据总览',
+    acctGrid:'账号卡片', kpis:'数据总览',
     modelPieCard:'模型占比', clientPieCard:'客户端占比', hourCard:'分时分布',
     calCard:'日历热力图', dailyCard:'积分·Token·请求趋势',
     tokTrendCard:'Token 趋势', modelTokTrendCard:'各模型 Token 趋势',
@@ -6575,7 +6692,7 @@ CardLayout.init();
     clientTblCard:'客户端明细', dayCard:'每日汇总', rankCard:'模型数据',
     sessCard:'Session 消耗', detailCard:'完整明细', reportCard:'分析报告',
   };
-  const FIXED_NAV=['autoCard','acctGrid','kpis'];   // 不在主 grid 内、不参与拖拽
+  const FIXED_NAV=['acctGrid','kpis'];   // 不在主 grid 内、不参与拖拽；自动任务已移入抽屉
   const nav=document.getElementById('sideNav');
   if(!nav) return;
   let items=[], mo=null;
