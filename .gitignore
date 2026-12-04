@@ -17,6 +17,8 @@ sync-state.json
 wb-accounts.json
 billing-data.js
 switch-backups/
+# MCP 服务配置：含 aidd Bearer token
+.mcp.json
 # WorkBuddy 5.6.2 加密字段的解密密钥（build secret 派生）与运行日志
 wb-field-key.json
 logs/
@@ -38,6 +40,8 @@ _analyze*.py
 _timematch.py
 _perf*.js
 _perf_out/
+_tmp-*
+temp/
 
 # 改动前的本地备份（带日期后缀）
 *.bak
@@ -46,6 +50,9 @@ vendor_tmp/
 
 # 浏览器调试工具产物
 .playwright-cli/
+
+# Tauri 编译产物与生成文件（源码在 refactor/tauri 分支，当前目录只剩 target/gen/权限生成物）
+src-tauri/
 
 # 系统文件
 Thumbs.db
