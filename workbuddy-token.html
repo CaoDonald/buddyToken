@@ -3579,17 +3579,18 @@ function renderModelRank(d){
     return null;
   };
 
-  // 按 state.rank 排序。免费 / 无样本的「每积分 Token」视为无穷大，
-  // 这样降序排在最前、升序排在最后，符合数值直觉。
+  // 按 state.rank 排序。免费模型（0 积分）不参与任何列的升降序比较，
+  // 无论点哪一列、升序还是降序，一律沉底。
   const { sort, dir } = state.rank;
   const sign = dir === 'desc' ? -1 : 1;
   const list = [...s.modelRank].sort((a, b) => {
+    if(a.free !== b.free) return a.free ? 1 : -1;   // 免费模型始终沉底
     let va = a[sort], vb = b[sort];
     if(sort === 'perPoint'){
       va = ppLatestOf(a.key);
       vb = ppLatestOf(b.key);
-      va = a.free || va == null ? Infinity : va;
-      vb = b.free || vb == null ? Infinity : vb;
+      va = va == null ? Infinity : va;
+      vb = vb == null ? Infinity : vb;
     }
     // 没有耗时数据的模型（--light 产物、或没关联到本地记录）始终沉底，
     // 不参与升降序——否则它们会被当成 0 混在真实值中间。
