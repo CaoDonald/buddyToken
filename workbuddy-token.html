@@ -4870,15 +4870,15 @@ const LocalScan = (() => {
 
   /** 递归收集 .jsonl（限制深度，跳过明显无关的大目录） */
   const SKIP = new Set(['node_modules', '.git', 'binaries', 'plugins', 'blobs', 'cache', 'logs']);
-  async function collectJsonl(dir, out, depth){
+  async function collectJsonl(dir, out, depth, src){
     if(depth > 5) return;
     try{
       for await (const [name, h] of dir.entries()){
         if(h.kind === 'directory'){
           if(SKIP.has(name)) continue;
-          await collectJsonl(h, out, depth + 1);
+          await collectJsonl(h, out, depth + 1, src);
         }else if(name.endsWith('.jsonl')){
-          out.push(h);
+          out.push({ h, src });
         }
       }
     }catch(e){ /* 忽略 */ }
@@ -4898,7 +4898,7 @@ const LocalScan = (() => {
    * 与用户消息是新的等待起点，两者相减即该次请求的纯模型耗时（不含工具执行）。
    * 详见 token-usage-report.js 文件头的「响应耗时口径」。
    */
-  async function parseFile(fh, acc, titles){
+  async function parseFile(fh, acc, titles, srcName){
     const file = await fh.getFile();
     const text = await file.text();
 
@@ -4962,7 +4962,7 @@ const LocalScan = (() => {
 
       let t = acc[key];
       if(!t) t = acc[key] = { n:0, in:0, out:0, cr:0, cc:0, tot:0, t0:0, t1:0,
-                              m:'', rm:'', s:d.sessionId || '', src:'本地目录', p:d.cwd || '',
+                              m:'', rm:'', s:d.sessionId || '', src:srcName || '本地目录', p:d.cwd || '',
                               best:-1, d:[], lat:0, latn:0 };
       if(!t.d) t.d = [];
       if(!t.lat){ t.lat = 0; }
@@ -4987,18 +4987,30 @@ const LocalScan = (() => {
     }
   }
 
+  /**
+   * 目录句柄 → 数据来源名。与 node 侧 SOURCES 同口径（按扫描根目录判定），
+   * 用户直接选了 projects 子目录时拿不到父目录名，退回「本地目录」。
+   */
+  function sourceOfRoot(h){
+    const n = String(h && h.name || '').toLowerCase();
+    if(n === '.workbuddy' || n === 'workbuddy') return 'WorkBuddy';
+    if(n === '.codebuddy'  || n === 'codebuddy')  return 'CodeBuddyCLI';
+    return '本地目录';
+  }
+
   /** 扫描全部已授权目录 */
   async function scan(onProgress){
     const files = [];
     for(const h of _handles){
+      const src = sourceOfRoot(h);
       const ps = await findProjects(h);
-      for(const p of ps) await collectJsonl(p, files, 0);
+      for(const p of ps) await collectJsonl(p, files, 0, src);
     }
     const acc = {};
     const titles = new Map();   // sessionId → 会话标题
     let done = 0;
-    for(const fh of files){
-      try{ await parseFile(fh, acc, titles); }catch(e){ /* 单个文件失败不影响整体 */ }
+    for(const f of files){
+      try{ await parseFile(f.h, acc, titles, f.src); }catch(e){ /* 单个文件失败不影响整体 */ }
       done++;
       if(onProgress && done % 5 === 0) onProgress(done, files.length);
     }
@@ -5051,6 +5063,11 @@ function attachTokens(rows){
       // 模型来源同理：账单接口只给服务端型号名，不带 requestModelId，
       // 唯一线索就是同源的本地回合
       if(!r.rm && t.rm) r.rm = t.rm;
+      // 客户端显示名纠偏：旧版本把「账单里没有的回合」一律写成 '本地直达'
+      // （实测 700 多条 CodeBuddy CLI 会话被标成一个不存在的端）。快照里存着
+      // 这个旧值，光靠同步路径的修正盖不住「直接打开看板恢复快照」的场景，
+      // 所以放在这里——所有数据进入 state.all 的路径最后都会走 attachTokens。
+      if(r.client === '本地直达') r.client = clientFromTurn(t);
     }
     else { r.token = null; miss++; }
   }
@@ -5854,6 +5871,17 @@ async function tryRestore(){
 }
 
 /**
+ * 客户端显示名：把本地扫描来源（回合的 src）翻译成与账单侧一致的写法。
+ * 账单接口返回的 client 自己是 'CLI' / 'WorkBuddy' / 'wx_app_cloud' 这些原值，
+ * 本地来源只把 CLI 这一种写法对齐，其余（含小程序）原样透传，不做归并。
+ */
+function clientFromTurn(v){
+  const src = v && v.src;
+  if(!src) return '未知客户端';
+  return src === 'CodeBuddyCLI' ? 'CLI' : src;
+}
+
+/**
  * 把内嵌的官方账单合并进当前数据集。
  *
  * 与手工导入 Excel 走同一条合并路径（mergeByRequestId 按 RequestID 去重），
@@ -5884,7 +5912,10 @@ async function mergeOfficialBill(){
         id: key,
         points: 0,
         model: v.m || '未知模型',
-        client: '本地直达',
+        // 客户端名取回合真实的扫描来源（v.src 由 jsonl 所在目录决定：
+        // CodeBuddyCLI / WorkBuddy / 本地目录）。不自己编一个名字——早先这里
+        // 写死 '本地直达'，把 700 多条 CLI 会话全归成了一个不存在的端。
+        client: clientFromTurn(v),
         time,
         date: fmtDate(time),
         hour: time.getHours(),
