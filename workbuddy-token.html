@@ -3579,12 +3579,12 @@ function renderModelRank(d){
     return null;
   };
 
-  // 按 state.rank 排序。免费模型（0 积分）不参与任何列的升降序比较，
-  // 无论点哪一列、升序还是降序，一律沉底。
+  // 按 state.rank 排序。只有「每积分 Token」算不出免费模型的比率，
+  // 因此仅该列把免费模型沉底；其余列免费模型有真实数值，照常参与升降序。
   const { sort, dir } = state.rank;
   const sign = dir === 'desc' ? -1 : 1;
   const list = [...s.modelRank].sort((a, b) => {
-    if(a.free !== b.free) return a.free ? 1 : -1;   // 免费模型始终沉底
+    if(sort === 'perPoint' && a.free !== b.free) return a.free ? 1 : -1;  // 仅比率列免费沉底
     let va = a[sort], vb = b[sort];
     if(sort === 'perPoint'){
       va = ppLatestOf(a.key);
