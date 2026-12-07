@@ -826,6 +826,10 @@ table.cal td.cal-cell.has:hover{
           <b>响应 P50 / 首字延迟 / 输出速度</b>：三者都针对<b>单次 API 请求</b>，
           已排除工具执行时间但含网络与排队。后两者由「耗时 ≈ 首字延迟 + 输出 token ÷ 速度」
           分箱回归拟合得出（拟合不成立时留空）。带 <span style="color:#c8a24a">*</span> 表示样本不足 60 条。
+          <br>
+          <b>输出速度 ≠ 整体吞吐</b>：「输出速度」是扣掉首字延迟与排队后的<b>纯吐字边际速度</b>；
+          「整体吞吐」= <b>Σ输出 token ÷ Σ请求耗时</b>，把首字延迟和排队都算进去，更接近你实际等的快慢。
+          两列差得越多，说明时间越花在等首字/排队上，而不是吐字慢。
           <b>单次请求耗时不等于用户等待时间</b>——用户等的是整个回合，见上方 KPI 的「模型耗时占比」。
           <br>
           <b>数字下方的小走势</b>：当前筛选范围内该指标的逐桶走势——范围 ≤2 天按小时、
@@ -1603,6 +1607,9 @@ function computeStats(d){
         latP50: lm ? lm.p50 : null,
         ttft:   lm ? lm.ttft : null,
         speed:  lm ? lm.speed : null,
+        // 整体吞吐：Σ输出 token ÷ Σ请求耗时，含首字延迟与排队，
+        // 比拟合出的纯吐字速度更接近用户体感。复用 latModels 已算好的 thru。
+        thru:   lm ? lm.thru : null,
         latN:   lm ? lm.n : 0,
       };
     })
@@ -3231,7 +3238,7 @@ function buildModelSeries(d, f){
   // 导出：模型 → 各指标的桶序列（与模型数据表的列一一对应）
   const series = new Map();
   for(const [model, buckets] of acc){
-    const s = { model, count:[], pts:[], tk:[], perPoint:[], perReq:[], cacheRate:[], latP50:[], ttft:[], speed:[], n, label };
+    const s = { model, count:[], pts:[], tk:[], perPoint:[], perReq:[], cacheRate:[], latP50:[], ttft:[], speed:[], thru:[], n, label };
     for(const b of buckets){
       s.count.push(b.count);
       s.pts.push(b.pts);
@@ -3252,6 +3259,10 @@ function buildModelSeries(d, f){
       const fit = fitLatency(b.pairs);
       s.ttft.push(fit ? fit.ttft : null);
       s.speed.push(fit ? fit.speed : null);
+      // 整体吞吐与单元格同口径：桶内 Σ输出 ÷ Σ耗时（含首字延迟与排队）
+      let sumLat = 0, sumOut = 0;
+      for(const [out, lat] of b.pairs){ sumLat += lat; sumOut += out; }
+      s.thru.push(sumLat > 0 ? sumOut / sumLat * 1000 : null);
     }
     series.set(model, s);
   }
@@ -3323,6 +3334,7 @@ const RANK_FMT = {
   latP50:    { t:'响应 P50',     fmt: v => (v/1000).toFixed(1) + 's' },
   ttft:      { t:'首字延迟',     fmt: v => v.toFixed(1) + 's' },
   speed:     { t:'输出速度',     fmt: v => v.toFixed(0) + ' tok/s' },
+  thru:      { t:'整体吞吐',     fmt: v => v.toFixed(0) + ' tok/s' },
   perReq:    { t:'单次积分',     fmt: v => fmt2(v) },
   cacheRate: { t:'缓存率',       fmt: v => (v*100).toFixed(1) + '%' },
 };
@@ -3337,6 +3349,7 @@ const RANK_COLS = [
   { k:'latP50',    t:'响应 P50',     num:1 },
   { k:'ttft',      t:'首字延迟',     num:1 },
   { k:'speed',     t:'输出速度',     num:1 },
+  { k:'thru',      t:'整体吞吐',     num:1 },
   { k:'perReq',    t:'单次积分',     num:1 },
   { k:'cacheRate', t:'缓存率',       num:1 },
 ];
@@ -3633,6 +3646,7 @@ function renderModelRank(d){
           : '—'}</span>`, sr, 'latP50')}
       ${sparkTd(`<span style="color:#6b7891">${m.ttft != null ? m.ttft.toFixed(1) + 's' : '—'}</span>`, sr, 'ttft')}
       ${sparkTd(`<span style="color:#6b7891">${m.speed != null ? m.speed.toFixed(0) + ' tok/s' : '—'}</span>`, sr, 'speed')}
+      ${sparkTd(`<span style="font-weight:600" title="Σ输出 token ÷ Σ请求耗时（含首字延迟与排队）">${m.thru != null ? m.thru.toFixed(0) + ' tok/s' : '—'}</span>`, sr, 'thru')}
       ${sparkTd(`<span style="color:#6b7891">${fmt2(m.perReq)}</span>`, sr, 'perReq')}
       ${sparkTd(`<span style="color:#6b7891">${(m.cacheRate*100).toFixed(1)}%</span>`, sr, 'cacheRate')}
     </tr>`;
@@ -4110,7 +4124,7 @@ function buildMarkdown(d){
     L.push(`> 它**不是用户感知的等待时间**——用户等的是整个回合；回合跨度里模型耗时占 ` +
       `${s.latTurnShare != null ? (s.latTurnShare*100).toFixed(0) + '%' : '—'}（中位）。`);
     L.push('');
-    L.push(`| 模型 | 样本 | 均值 | P50 | P90 | 首字延迟 | 输出速度 | 有效吞吐 |`);
+    L.push(`| 模型 | 样本 | 均值 | P50 | P90 | 首字延迟 | 输出速度 | 整体吞吐 |`);
     L.push(`|:--|--:|--:|--:|--:|--:|--:|--:|`);
     s.latModels.forEach(m => L.push(
       `| ${m.key}${m.n < 30 ? ' \\*' : ''} | ${fmt0(m.n)} | ${(m.mean/1000).toFixed(1)}s | ` +
@@ -4119,7 +4133,7 @@ function buildMarkdown(d){
       `${m.speed != null ? m.speed.toFixed(0) + ' tok/s' : '—'} | ${m.thru.toFixed(0)} tok/s |`));
     L.push('');
     L.push(`- 首字延迟与输出速度按「耗时 ≈ 首字延迟 + 输出 token ÷ 速度」拟合，拟合不成立时留空`);
-    L.push(`- 有效吞吐 = Σ输出 token ÷ Σ耗时，含首字延迟影响，比纯流式速度保守`);
+    L.push(`- 整体吞吐 = Σ输出 token ÷ Σ耗时，含首字延迟与排队，比纯吐字速度保守`);
     if(s.latModels.some(m => m.n < 60)) L.push(`- \`*\` 样本不足 60 条，参考价值有限`);
   }else{
     L.push(`当前数据没有请求级耗时——可能是 token-usage-data.js 由 \`--light\` 模式生成，`);
